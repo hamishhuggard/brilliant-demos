@@ -229,10 +229,6 @@ function drawPhaseCircle(alpha) {
     ctx.fillStyle = C_MUTED;
     ctx.beginPath(); ctx.arc(cx, cy, 3, 0, Math.PI * 2); ctx.fill();
 
-    ctx.font = UI_FONT;
-    ctx.fillStyle = C_MUTED;
-    ctx.textAlign = 'center';
-    ctx.fillText('constant spin', cx, cy - radius - 16);
     ctx.restore();
 
     drawArrowDiag(cx, cy, px, py, C_DISP, alpha);
@@ -820,7 +816,7 @@ const STEPS = [
     {
         id: 'trailer',
         title: 'Here is the finished picture.',
-        body: 'A spring, a spinning vector, and three curves — all one motion.',
+        body: 'A spring, a spinning vector, three curves, one motion. Every stable thing you disturb — a tide, a pendulum, an atom in a solid — moves like this.',
         showEquilibrium: false, showDisplacementArrow: false, framing: FRAME_PHASE,
         onEnter: showTrailer
     },

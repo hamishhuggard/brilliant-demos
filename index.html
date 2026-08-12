@@ -6,7 +6,7 @@
 <title>Interactive teaching demos — Hamish Huggard</title>
 <link rel="icon" type="image/svg+xml" href="demos/img/favicon.svg">
 <link rel="apple-touch-icon" href="demos/img/favicon-180.png">
-<meta name="description" content="Six interactive demos where the learner discovers the rule for themselves, instead of being shown it.">
+<meta name="description" content="Five interactive demos where the learner discovers the rule for themselves, instead of being shown it.">
 <style>
   /* Palette + chrome deliberately match demos/circuits.html — slate ink on
      near-white paper, one purple accent, hairline borders. The demos and this
@@ -76,18 +76,18 @@
       radial-gradient(1100px 320px at 12% -40%, var(--accent-soft), transparent 70%),
       var(--paper-3);
   }
-  .masthead .wrap { padding-top: 68px; padding-bottom: 60px; }
+  .masthead .wrap { padding-top: 48px; padding-bottom: 40px; }
   .eyebrow {
     font-size: 12px; font-weight: 700; letter-spacing: 0.10em;
     text-transform: uppercase; color: var(--accent);
     margin: 0 0 18px;
   }
   h1 {
-    font-size: clamp(30px, 5.2vw, 46px);
+    font-size: clamp(30px, 5.2vw, 44px);
     line-height: 1.12;
     letter-spacing: -0.022em;
     font-weight: 800;
-    margin: 0 0 20px;
+    margin: 0 0 14px;
     max-width: 20ch;
   }
   h1 em { font-style: normal; color: var(--accent); }
@@ -99,15 +99,15 @@
   }
   .lede strong { color: var(--ink); font-weight: 700; }
   .byline {
-    margin: 26px 0 0;
+    margin: 18px 0 0;
     font-size: 14.5px; color: var(--ink-mute);
     display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
   }
   .byline .dot { color: var(--line-2); }
 
   /* ---- sections ---- */
-  section { padding: 56px 0; }
-  .section-head { margin-bottom: 28px; max-width: 62ch; }
+  section { padding: 36px 0 48px; }
+  .section-head { margin-bottom: 16px; max-width: 62ch; }
   h2 {
     font-size: 13px; font-weight: 700; letter-spacing: 0.09em;
     text-transform: uppercase; color: var(--ink-mute);
@@ -118,38 +118,48 @@
   /* ---- demo cards ---- */
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
-    gap: 20px;
+    grid-template-columns: 1fr;
+    gap: 14px;
     list-style: none; margin: 0; padding: 0;
   }
   .card {
     position: relative;
-    display: flex; flex-direction: column;
-    background: var(--paper-2);
+    display: grid;
+    grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
+    align-items: stretch;
+    background: linear-gradient(180deg, var(--paper-2), var(--paper-3));
     border: 1px solid var(--line);
     border-radius: 14px;
     box-shadow: var(--shadow);
     overflow: hidden;
     transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
   }
-  .card:hover { transform: translateY(-3px); box-shadow: var(--shadow-lift); border-color: var(--line-2); }
+  .card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lift); border-color: var(--line-2); }
+  /* accent hairline down the seam between picture and text, brightening on hover */
+  .card::before {
+    content: ""; position: absolute; top: 0; bottom: 0; left: 0;
+    width: 3px; background: var(--accent); opacity: 0; z-index: 2;
+    transition: opacity .18s ease;
+  }
+  .card:hover::before, .card:focus-within::before { opacity: 0.85; }
+  .card:hover .thumb img { transform: scale(1.035); }
   .card:focus-within { border-color: var(--accent); }
   @media (prefers-reduced-motion: reduce) {
-    .card, .card:hover { transition: none; transform: none; }
+    .card, .card:hover, .card:hover .thumb img { transition: none; transform: none; }
   }
 
   .thumb {
-    display: block; width: 100%; height: 132px;
+    display: block; width: 100%; height: 100%; min-height: 180px;
     background: var(--paper);
-    border-bottom: 1px solid var(--line);
+    border-right: 1px solid var(--line);
   }
-  .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; transition: transform .35s ease; }
   .thumb svg { display: block; width: 100%; height: 100%; }
   /* motifs draw with currentColor + the accent, so they invert with the theme */
   .thumb { color: var(--ink-soft); }
 
-  .card-body { padding: 18px 20px 20px; display: flex; flex-direction: column; flex: 1; }
-  .card h3 { font-size: 19px; line-height: 1.3; margin: 0 0 8px; letter-spacing: -0.01em; }
+  .card-body { padding: 20px 24px; display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+  .card h3 { font-size: 21px; line-height: 1.3; margin: 0 0 8px; letter-spacing: -0.01em; padding-right: 110px; }
   .card h3 a {
     color: var(--ink); text-decoration: none;
   }
@@ -158,9 +168,18 @@
   .card h3 a::after { content: ""; position: absolute; inset: 0; }
   .card h3 a:hover { color: var(--accent); }
   .card p.desc { margin: 0 0 14px; font-size: 15.5px; color: var(--ink-soft); }
+  /* one line on why the topic is worth an hour, sitting between title and bullets */
+  .card p.why {
+    margin: 0 0 14px; font-size: 15px; line-height: 1.5;
+    color: var(--ink-soft);
+    max-width: 62ch;
+  }
+  .card p.covers-label {
+    margin: 0 0 6px; font-size: 13px; color: var(--ink-mute);
+  }
   /* concepts covered — short noun phrases, never sentences */
   .card ul.covers {
-    list-style: none; margin: 0 0 14px; padding: 0;
+    list-style: none; margin: 0; padding: 0;
     font-size: 15px; color: var(--ink-soft);
   }
   .card ul.covers li {
@@ -179,22 +198,31 @@
   .subject {
     position: absolute; top: 12px; right: 12px;
     font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
-    color: var(--ink-mute); background: var(--paper);
-    border: 1px solid var(--line); border-radius: 999px;
+    color: var(--accent); background: var(--accent-soft);
+    border: 1px solid transparent; border-radius: 999px;
     padding: 3px 10px;
   }
   footer {
     border-top: 1px solid var(--line);
-    padding: 32px 0 56px;
+    padding: 24px 0 36px;
     font-size: 14.5px; color: var(--ink-mute);
   }
   footer p { margin: 0 0 6px; }
 
+  @media (max-width: 720px) {
+    .card { grid-template-columns: 1fr; }
+    .thumb {
+      height: 150px; min-height: 0;
+      border-right: 0; border-bottom: 1px solid var(--line);
+    }
+    .card h3 { padding-right: 0; }
+    .subject { position: static; align-self: flex-start; margin: 0 0 8px; }
+  }
   @media (max-width: 640px) {
     .wrap { padding: 0 18px; }
-    .masthead .wrap { padding-top: 44px; padding-bottom: 40px; }
-    section { padding: 40px 0; }
-    .thumb { height: 112px; }
+    .masthead .wrap { padding-top: 34px; padding-bottom: 30px; }
+    section { padding: 28px 0 36px; }
+    .thumb { height: 122px; }
   }
 </style>
 </head>
@@ -203,12 +231,11 @@
 
 <header class="masthead">
   <div class="wrap">
-    <p class="eyebrow">Interactive teaching</p>
-    <h1>Six demos where the learner <em>works out the rule</em> instead of being told it.</h1>
+    <h1><em>Interactive</em> science lessons</h1>
     <p class="lede">
       Each demo is a short sequence of
       puzzles: commit to a prediction, the simulation adjudicates it, and a wrong answer
-      buys you the explanation you needed.
+      buys you the explanation you need.
     </p>
     <p class="byline">
       <span>Hamish Huggard</span>
@@ -232,11 +259,13 @@
         <div class="card-body">
           <span class="subject">Physics</span>
           <h3><a href="demos/shm-pendulum.html">Simple harmonic motion</a></h3>
+          <p class="why">A single spring, studied closely, explains tides, atoms, planets, and what it means for something to be "stable".</p>
+          <p class="covers-label">This lesson covers:</p>
           <ul class="covers">
-            <li>Oscillation as a displacement–time graph</li>
-            <li>Why that graph is a sine wave</li>
-            <li>The phasor: circular motion behind the sine</li>
-            <li>Where velocity and acceleration peak — and a ∝ −x</li>
+            <li>Displacement–time graphs</li>
+            <li>Origin of the sine wave</li>
+            <li>Phasors</li>
+            <li>Hooke's law</li>
           </ul>
         </div>
       </li>
@@ -249,11 +278,13 @@
         <div class="card-body">
           <span class="subject">Physics</span>
           <h3><a href="demos/circuits.html">Circuits</a></h3>
+          <p class="why">Motors, radios, and computers all sit downstream of what a battery, a wire, and a resistor do in a single loop.</p>
+          <p class="covers-label">This lesson covers:</p>
           <ul class="covers">
-            <li>Closed loops; conventional current vs electron drift</li>
-            <li>Voltage as height — energy gained, then dropped</li>
-            <li>Series vs parallel, and current conserved at a junction</li>
-            <li>Combining resistances; finding a fault</li>
+            <li>Current, and what actually moves</li>
+            <li>Voltage as height</li>
+            <li>Resistance in series and parallel</li>
+            <li>Finding a fault</li>
           </ul>
         </div>
       </li>
@@ -266,11 +297,13 @@
         <div class="card-body">
           <span class="subject">Biology</span>
           <h3><a href="demos/evolution.html">Natural selection</a></h3>
+          <p class="why">Dennett called it the single best idea anyone has ever had: an account of how blind matter produced things that look designed.</p>
+          <p class="covers-label">This lesson covers:</p>
           <ul class="covers">
-            <li>Selection by a predator, not by choice</li>
-            <li>Individuals don't change — populations do</li>
+            <li>Selection by a predator</li>
+            <li>Change in populations, not individuals</li>
             <li>Mutation as the source of variation</li>
-            <li>The three ingredients: variation, heredity, differential survival</li>
+            <li>Variation, heredity, differential survival</li>
           </ul>
         </div>
       </li>
@@ -282,12 +315,14 @@
         </div>
         <div class="card-body">
           <span class="subject">Chemistry</span>
-          <h3><a href="demos/ph-indicators.html">pH &amp; indicators</a></h3>
+          <h3><a href="demos/ph-indicators.html">Acids and bases</a></h3>
+          <p class="why">Alchemists spent centuries hunting for a transformation they could watch happen. Acids and bases gave them one: a liquid that changes colour the moment the balance tips.</p>
+          <p class="covers-label">This lesson covers:</p>
           <ul class="covers">
-            <li>Acid, base and neutral as an H⁺ / OH⁻ balance</li>
-            <li>pH as a log scale — ×10 dilution moves it by 1</li>
-            <li>Indicators are thresholds, not meters</li>
-            <li>Neutralisation, and catching the endpoint</li>
+            <li>H⁺ / OH⁻ balance</li>
+            <li>pH as a log scale</li>
+            <li>Indicators as thresholds, not meters</li>
+            <li>Neutralisation and the endpoint</li>
           </ul>
         </div>
       </li>
@@ -300,28 +335,13 @@
         <div class="card-body">
           <span class="subject">Physics</span>
           <h3><a href="demos/electric-field.html">Electric fields</a></h3>
+          <p class="why">Field lines are not a drawing convention. They carry every radio signal in the room, and they are why your hand stops at the table instead of passing through it.</p>
+          <p class="covers-label">This lesson covers:</p>
           <ul class="covers">
-            <li>Force on a test charge, and what flipping the sign does</li>
-            <li>What a field line means: direction and density</li>
-            <li>Why the falloff is 1/r²</li>
-            <li>Dipoles, the neutral point, and the uniform field between plates</li>
-          </ul>
-        </div>
-      </li>
-
-      <!-- 6. Gradient descent -->
-      <li class="card">
-        <div class="thumb">
-          <img src="demos/img/thumb-gradient.png" alt="A contour map of a loss surface with a descent path zig-zagging to the minimum" loading="lazy" decoding="async">
-        </div>
-        <div class="card-body">
-          <span class="subject">Machine learning</span>
-          <h3><a href="demos/gradient-descent.html">Gradient descent</a></h3>
-          <ul class="covers">
-            <li>Steepest descent is perpendicular to the contours</li>
-            <li>Why the steps shrink with nothing telling them to</li>
-            <li>One dial: too small costs, too large diverges</li>
-            <li>The gutter, momentum, and the local-minimum trap</li>
+            <li>Force on a test charge</li>
+            <li>Field lines: direction and density</li>
+            <li>The 1/r² falloff</li>
+            <li>Dipoles and the uniform field</li>
           </ul>
         </div>
       </li>
