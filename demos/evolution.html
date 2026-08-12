@@ -1,0 +1,1268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Natural Selection — a puzzle sequence</title>
+<link rel="icon" type="image/svg+xml" href="img/favicon.svg">
+<link rel="apple-touch-icon" href="img/favicon-180.png">
+<link rel="stylesheet" href="css/sim.css">
+<style>
+    /* Everything the tour chrome needs is in css/sim.css. Only what is
+       specific to this demo lives here. */
+
+    /* Pictorial multiple choice: a prediction about the SHAPE of a
+       distribution or the SHAPE of a trend is answered by clicking a picture
+       of that shape. Naming it ("bimodal", "levels off") would do half the
+       thinking for the learner and adds a translation step besides. */
+    #tour-panel .pic-choices { display: flex; gap: 8px; margin-bottom: 6px; }
+    /* Five options do not fit in one row at a readable size, and these
+       particular pictures are read by where the dots sit relative to a line —
+       squeezing them to a fifth of the panel would destroy exactly the
+       distinction being asked about. Two columns instead. */
+    #tour-panel .pic-choices.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    #tour-panel .pic-choice {
+        flex: 1; min-width: 0; padding: 7px 6px 5px;
+        background: #f8fafc; border: 1px solid var(--tour-line); border-radius: 10px;
+        cursor: pointer; font-family: inherit;
+        transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+    }
+    #tour-panel .pic-choice svg { display: block; width: 100%; height: auto; }
+    #tour-panel .pic-choice:hover:not(:disabled) { background: #f1f5f9; border-color: #cbd5e1; }
+    #tour-panel .pic-choice:disabled { cursor: default; }
+    #tour-panel .pic-choice.wrong-pick { background: #fef2f2; border-color: #fca5a5; animation: shake 0.35s; }
+    #tour-panel .pic-choice.ruled-out { opacity: 0.4; }
+    #tour-panel .pic-choice.correct-pick { background: #f0fdf4; border-color: #86efac; }
+    #tour-panel .pic-choice .cap {
+        display: block; text-align: center; font-size: 11.5px; font-weight: 700;
+        color: #94a3b8; margin-top: 3px;
+    }
+    #tour-panel .canvas-hint { font-size: 12.5px; color: #94a3b8; margin: 8px 0 0; line-height: 1.5; }
+</style>
+</head>
+<body>
+<a class="home-link" href="../index.html"><span class="arr" aria-hidden="true">←</span> Home</a>
+<div id="tour-panel"></div>
+<canvas id="sim" class="tour-stage" tabindex="0"
+        aria-label="A colony of bugs on a patch of ground, seen from above."></canvas>
+<script src="lib/engine3d.js"></script>
+<script>
+'use strict';
+
+/* ============================================================
+   Natural selection — a puzzle sequence, not a sandbox.
+
+   The spine: predict → commit → the colony adjudicates → feedback that
+   names the specific misconception. No rule is stated before the puzzle
+   that would let the learner derive it.
+
+   View discipline: the patch opens FLAT (near top-down), because every
+   early puzzle is "which bug stands out against this ground" and a
+   top-down view is the honest way to compare a bug with the dirt beside
+   it. The camera only stands up into 3D for the closing beat, where the
+   point is that a bird sees the patch at a grazing angle — and free orbit
+   is handed over only there.
+
+   Interaction lives on the colony: you pick the bug the bird will take,
+   you tag a bug by clicking it, you flip the ground by clicking it.
+   ============================================================ */
+
+const INK = '#1a1a2e';
+const LIGHT_COL = '#e7d8b1', DARK_COL = '#3f2e1f';   // ground + bug camouflage trait
+const HEAD = '#2a2018', LEG = '#33281f';
+const BIRD_BODY = '#5b6b7a', BIRD_WING = '#39434f', BEAK = '#f2a71b';
+const BRAND = '#6F2DA8';
+const PI2 = Math.PI * 2;
+
+function hexToRgb(h) { const m = h.replace('#', ''); return [parseInt(m.slice(0, 2), 16), parseInt(m.slice(2, 4), 16), parseInt(m.slice(4, 6), 16)]; }
+function rgbToHex(r, g, b) { return '#' + [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join(''); }
+function colorLerp(c0, c1, t) { const a = hexToRgb(c0), b = hexToRgb(c1); return rgbToHex(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t); }
+function ramp(t) { return colorLerp(LIGHT_COL, DARK_COL, t); }
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function ease(t) { return t * t * (3 - 2 * t); }
+
+/* ---------- canvas ---------- */
+const canvas = document.getElementById('sim');
+const ctx = canvas.getContext('2d');
+const tourPanel = document.getElementById('tour-panel');
+let W = 0, H = 0;
+function resize() {
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  W = Math.max(320, rect.width);
+  H = Math.max(320, rect.height);
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resize);
+
+const eng = Engine3D(canvas, { dist: 17.5, yaw: 0, pitch: Math.PI / 2, focal: 1.4 });
+
+/* ---------- world ---------- */
+const N_CAP = 44, HALF = 5.2;
+const S = {
+  background: 0.82,      // 0 = pale sand, 1 = dark peat
+  selection: 2.0,        // how sharply mismatch turns into being spotted
+  mutation: 0.06,        // half-width of the colour tweak at birth
+  running: false,
+  autoHunt: false,       // birds hunt on their own timer
+  breed: false,          // survivors reproduce
+  speed: 1.0,
+  showHist: false,       // colour-distribution overlay
+  showGraph: false,      // average-colour-over-time overlay
+  showClutch: false      // the nursery's parent-and-babies colour strip
+};
+
+let POP = [], birds = [], puffs = [], history = [], marks = [];
+let eaten = 0, huntTimer = 0.25, breedTimer = 0.4, sampleTimer = 0, simT = 0;
+let tagged = null;
+let nurseryParent = null, clutchCount = 0, clutchDots = [];
+let frameHalf = HALF;   // how much of the world the pan clamp must keep in view
+
+function mkBug(trait, x, z, h, grow) {
+  return { trait, x, z, h, phase: Math.random() * 6, grow, dead: false, targeted: false };
+}
+function living() { return POP.filter(p => !p.dead); }
+function meanTrait() { const l = living(); return l.length ? l.reduce((s, p) => s + p.trait, 0) / l.length : 0; }
+
+/* A colony seeded with a SPREAD of colours — the variation is the raw
+   material every puzzle here operates on, so it has to be visible from the
+   first beat rather than accumulating quietly out of sight. */
+function seedColony(n, mean, spread) {
+  POP = []; birds = []; puffs = []; tagged = null;
+  eaten = 0; huntTimer = 0.25; breedTimer = 0.4; sampleTimer = 0;
+  for (let i = 0; i < n; i++) {
+    const a = i * 2.39996, r = HALF * 0.85 * Math.sqrt((i + 0.5) / n);
+    const t = clamp(mean + (i / (n - 1) - 0.5) * 2 * spread + (Math.random() - 0.5) * 0.06, 0.02, 0.98);
+    POP.push(mkBug(t, Math.cos(a) * r, Math.sin(a) * r, Math.random() * PI2, 1));
+  }
+  history = [meanTrait()];
+  marks = [];
+}
+
+function spawnHunt(target) {
+  target.targeted = true;
+  birds.push({ target, tx: target.x, tz: target.z, ang: Math.random() * PI2, wing: Math.random() * 6, t: 0, dur: 1.15, struck: false, done: false });
+}
+function spawnBrood(parent, n) {
+  if (!parent) return;
+  for (let i = 0; i < n; i++) {
+    if (living().length >= N_CAP) break;
+    const ang = Math.random() * PI2, d = 0.32 + Math.random() * 0.2;
+    // Inheritance with a small random tweak: the child is its parent's colour,
+    // nudged. Nothing here looks at the ground.
+    const trait = clamp(parent.trait + (Math.random() - 0.5) * S.mutation * 2, 0, 1);
+    POP.push(mkBug(trait, clamp(parent.x + Math.cos(ang) * d, -HALF, HALF),
+      clamp(parent.z + Math.sin(ang) * d, -HALF, HALF), ang, 0));
+  }
+}
+/* The nursery: one bug, alone, so that "what does a baby look like?" can be
+   answered without the population's statistics smearing it. */
+function seedNursery(trait) {
+  POP = []; birds = []; puffs = []; tagged = null;
+  eaten = 0; huntTimer = 99; breedTimer = 99; sampleTimer = 0;
+  nurseryParent = mkBug(trait, 0, 0, -Math.PI / 2, 1);
+  POP.push(nurseryParent);
+  clutchCount = 0; clutchDots = [];
+}
+function spawnClutch() {
+  if (!nurseryParent) return;
+  const before = POP.length;
+  spawnBrood(nurseryParent, 6);
+  const kids = POP.slice(before).map(k => k.trait);
+  if (!kids.length) return;
+  clutchDots.push({ kids });
+  clutchCount++;
+  answered.add('acted:' + step);
+  renderPanel();
+}
+
+function randomParent() {
+  const alive = living();
+  return alive.length ? alive[Math.floor(Math.random() * alive.length)] : null;
+}
+function huntable() {
+  return living().filter(b => !b.targeted && b.grow >= 0.6 && b !== tagged);
+}
+
+function updateEcosystem(dt) {
+  // A bird scans on a timer and only launches at a bug it actually SPOTS.
+  // Probability of being spotted = |trait − background| × selection: nothing
+  // in here prefers "dark" or "light", only "different from the dirt".
+  if (S.autoHunt) {
+    huntTimer -= dt;
+    if (huntTimer <= 0) {
+      huntTimer = 0.19 * (0.6 + Math.random() * 0.8);
+      const alive = huntable();
+      if (alive.length) {
+        const cand = alive[Math.floor(Math.random() * alive.length)];
+        const m = Math.abs(cand.trait - S.background);
+        if (Math.random() < Math.min(0.97, m * S.selection)) spawnHunt(cand);
+      }
+    }
+  }
+  if (S.breed) {
+    breedTimer -= dt;
+    if (breedTimer <= 0) {
+      breedTimer = 0.5 * (0.7 + Math.random() * 0.6);
+      if (living().length < N_CAP) spawnBrood(randomParent(), 1 + Math.floor(Math.random() * 3));
+    }
+  }
+  for (const b of birds) {
+    if (b.done) continue;
+    if (!b.struck && b.target && !b.target.dead) { b.tx = b.target.x; b.tz = b.target.z; }
+    b.t += dt; b.wing += dt * 22;
+    const u = b.t / b.dur;
+    if (u >= 1) { b.done = true; continue; }
+    if (!b.struck && u >= 0.5) {
+      b.struck = true;
+      const tb = b.target;
+      if (tb && !tb.dead) {
+        tb.dead = true; eaten++; puffs.push({ x: tb.x, z: tb.z, t: 0 });
+        if (S.breed) spawnBrood(randomParent(), 1);   // a survivor fills the gap
+      }
+    }
+  }
+  birds = birds.filter(b => !b.done);
+  if (POP.some(b => b.dead)) POP = POP.filter(b => !b.dead);
+  for (const pf of puffs) pf.t += dt;
+  puffs = puffs.filter(pf => pf.t < 0.45);
+}
+
+const BUG_SEP = 0.62;
+function bugSize(p) { return Math.max(0.3, ease(p.grow)); }
+function wander(dt) {
+  for (const p of POP) {
+    if (p.grow < 1) p.grow = Math.min(1, p.grow + dt * 1.6);
+    p.h += Math.sin((simT + p.phase) * 0.7) * 0.6 * dt;
+    p.x += Math.cos(p.h) * 0.32 * dt;
+    p.z += Math.sin(p.h) * 0.32 * dt;
+  }
+  for (let i = 0; i < POP.length; i++) {
+    for (let j = i + 1; j < POP.length; j++) {
+      const a = POP[i], b = POP[j];
+      let dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+      const sep = BUG_SEP * (bugSize(a) + bugSize(b)) / 2;
+      if (d < sep) {
+        if (d < 1e-3) { dx = Math.random() - 0.5; dz = Math.random() - 0.5; d = Math.hypot(dx, dz) || 1; }
+        const push = (sep - d) / 2;
+        dx /= d; dz /= d;
+        a.x -= dx * push; a.z -= dz * push;
+        b.x += dx * push; b.z += dz * push;
+      }
+    }
+  }
+  for (const p of POP) { p.x = clamp(p.x, -HALF, HALF); p.z = clamp(p.z, -HALF, HALF); }
+}
+
+/* ---------- camera: the tour drives it ----------
+
+   Every beat but the last is FLAT. "Flat" here is not "nearly top-down" —
+   it is pitch = exactly pi/2, which in this engine makes the projection
+   genuinely orthographic over the ground plane: at that pitch a point's
+   depth is (dist - y), so every point at y = 0 is the same distance from
+   the lens and the patch has no perspective keystone at all. A square
+   patch reads as a square, and a bug on the far edge is the same size as
+   a bug in the middle — which matters, because every early puzzle is
+   "compare this bug with the dirt beside it".
+
+   In flat mode a drag PANS (eng.panOnly), never orbits. Orbit is handed
+   over exactly once, at the closing bird's-eye beat.
+
+   Framing: a flat pose does not name a camera distance, it names `fit` —
+   the world half-width that MUST be on screen. The distance is then solved
+   for every frame against the part of the canvas the tour panel is not
+   covering, so the whole colony is visible at any window size and the panel
+   never sits on top of a third of the patch.
+*/
+const POSE = {
+  top:  { yaw: 0.0,  pitch: Math.PI / 2, fit: 5.6, focal: 1.4,  flat: true },
+  topIn:{ yaw: 0.0,  pitch: Math.PI / 2, fit: 5.4, focal: 1.4,  flat: true },
+  nurse:{ yaw: 0.0,  pitch: Math.PI / 2, fit: 2.8, focal: 1.4,  flat: true },
+  bird: { yaw: 0.75, pitch: 0.36,        dist: 19, focal: 1.25, flat: false },
+  // the opening trailer: the finished colony, in 3D, orbiting on its own
+  trail:{ yaw: 0.0,  pitch: 0.42,        dist: 18, focal: 1.25, flat: false }
+};
+const camT = Object.assign({}, POSE.top);
+let orbitAllowed = false, camFree = false, flatMode = true;
+const wrapPi = a => { while (a > Math.PI) a -= PI2; while (a < -Math.PI) a += PI2; return a; };
+function setPose(name) {
+  Object.assign(camT, POSE[name]);
+  camFree = false;
+  flatMode = camT.flat !== false;
+  // Flat beats: drag pans (and is clamped below). The 3D beat: drag orbits.
+  eng.panOnly = flatMode;
+  zoomFree = false;
+  if (flatMode) orbitAllowed = false;
+}
+// the wheel is the learner's even in flat mode; the tour stops driving dist
+// once they use it, and the range is capped so the patch stays readable
+let zoomFree = false;
+canvas.addEventListener('wheel', () => { if (flatMode) zoomFree = true; }, { passive: true });
+
+/* pixels of canvas the tour panel is sitting on top of. On a narrow screen
+   the panel docks along the bottom instead, and covers nothing horizontally. */
+function panelCover() {
+  const p = tourPanel.getBoundingClientRect();
+  return p.width > W * 0.7 ? 0 : p.width;
+}
+/* world-units-per-pixel at the ground plane */
+function pxPerWorld() { return eng.cam.focal * Math.min(W, H) / eng.cam.dist; }
+function viewHalfWorld() { return (Math.min(W, H) / 2) / pxPerWorld(); }
+
+/* Solve for the camera distance that puts `fit` world units either side of
+   the colony inside the UNCOVERED part of the canvas. */
+function fitDist(fit) {
+  const visW = Math.max(240, W - panelCover());
+  const needPx = Math.min(visW, H) / 2 * 0.94;
+  return clamp(eng.cam.focal * Math.min(W, H) * fit / needPx, 3, 40);
+}
+/* The colony's resting screen position: shifted right by half the panel, so
+   it is centred in the gap the panel leaves rather than under the panel. */
+function homeX() { return -(panelCover() / 2) / pxPerWorld(); }
+
+/* Keep the colony framed. Panning is real, but bounded: at the fitted zoom
+   the whole patch is already on screen, so the pan is a short springy give
+   that eases back. Once the learner has zoomed in with the wheel there IS
+   somewhere to pan to, so the pan sticks and only the clamp applies. */
+function clampPan(dt) {
+  const hx = homeX();
+  // A drag that lands before the first rendered frame divides by a zero
+  // viewport and poisons the target with NaN, which no amount of easing or
+  // clamping can undo — so recover explicitly rather than easing forever
+  // toward a value that is not a number.
+  for (let i = 0; i < 3; i++) if (!isFinite(eng.cam.target[i])) eng.cam.target[i] = i === 0 ? hx : 0;
+  const give = Math.max(0.35, frameHalf - viewHalfWorld() * 0.72);
+  if (!zoomFree && !panDragging) {
+    const k = 1 - Math.exp(-dt * 2.2);
+    eng.cam.target[0] += (hx - eng.cam.target[0]) * k;
+    eng.cam.target[2] += (0 - eng.cam.target[2]) * k;
+  }
+  eng.cam.target[0] = clamp(eng.cam.target[0], hx - give, hx + give);
+  eng.cam.target[2] = clamp(eng.cam.target[2], -give, give);
+  eng.cam.target[1] = 0;
+}
+function stepCamera(dt) {
+  const k = 1 - Math.exp(-dt * 3.0);
+  if (flatMode && !zoomFree) camT.dist = fitDist(camT.fit);
+  if (!camFree) {
+    eng.cam.yaw += wrapPi(camT.yaw - eng.cam.yaw) * k;
+    eng.cam.pitch += (camT.pitch - eng.cam.pitch) * k;
+    if (!(flatMode && zoomFree)) eng.cam.dist += (camT.dist - eng.cam.dist) * k;
+    eng.cam.focal += (camT.focal - eng.cam.focal) * k;
+  }
+  if (flatMode) {
+    eng.cam.dist = clamp(eng.cam.dist, 2.5, 30);
+    clampPan(dt);
+  } else {
+    for (let i = 0; i < 3; i++) eng.cam.target[i] += (0 - eng.cam.target[i]) * k;
+  }
+}
+eng.cam.target = [0, 0, 0];
+setPose('top');
+eng.cam.yaw = POSE.top.yaw; eng.cam.pitch = POSE.top.pitch; eng.cam.focal = POSE.top.focal;
+// while orbit is locked the camera is pulled straight back to its pose, so a
+// stray drag can never leave the learner in an unusable view
+eng.onChange(() => { if (orbitAllowed) camFree = true; });
+
+/* ---------- drawing ---------- */
+function drawBug(b) {
+  const s = ease(b.grow);
+  if (s <= 0.02) return;
+  const cx = b.x, cz = b.z, h = b.h;
+  const fwd = [Math.cos(h), 0, Math.sin(h)], side = [-Math.sin(h), 0, Math.cos(h)];
+  const shell = ramp(b.trait);
+  const bodyR = 0.27 * s, cy = 0.20 * s;
+  const walk = simT * 6 + b.phase;
+  // one shared depth per bug: parts layer by draw order, and the bug sorts as
+  // a single unit against the others
+  const D = eng.project([cx, cy, cz]).depth;
+  for (let li = -1; li <= 1; li++) {
+    for (const sgn of [-1, 1]) {
+      const bob = Math.max(0, Math.sin(walk + li * 2 + (sgn > 0 ? Math.PI : 0)) * 0.03 * s);
+      const hip = v3.add(v3.add([cx, 0.14 * s, cz], v3.mul(fwd, li * 0.14 * s)), v3.mul(side, sgn * 0.12 * s));
+      const foot = v3.add(v3.add(v3.add([cx, 0, cz], v3.mul(fwd, li * 0.18 * s + 0.02 * s)), v3.mul(side, sgn * 0.30 * s)), [0, bob, 0]);
+      eng.line([hip, foot], { color: LEG, width: 1.6, depthOverride: D });
+    }
+  }
+  eng.sphere([cx, cy, cz], bodyR, shell, { stroke: INK, strokeWidth: 1, depthOverride: D });
+  eng.sphere(v3.add([cx, 0.16 * s, cz], v3.mul(fwd, 0.26 * s)), 0.12 * s, HEAD, { stroke: INK, strokeWidth: 0.8, depthOverride: D });
+  if (b === tagged || (S.showClutch && b === nurseryParent)) {
+    const pts = [];
+    for (let i = 0; i <= 28; i++) { const a = i / 28 * PI2; pts.push([cx + Math.cos(a) * 0.45, 0.02, cz + Math.sin(a) * 0.45]); }
+    eng.line(pts, { color: BRAND, width: 3, depthOverride: D + 0.01 });
+  }
+}
+
+function drawBird(p, fwd, wing) {
+  const side = [-fwd[2], 0, fwd[0]];
+  const flap = Math.sin(wing) * 0.55;
+  const tailBase = v3.add(p, v3.mul(fwd, -0.18));
+  eng.poly([tailBase,
+    v3.add(v3.add(tailBase, v3.mul(fwd, -0.4)), v3.mul(side, 0.16)),
+    v3.add(v3.add(tailBase, v3.mul(fwd, -0.4)), v3.mul(side, -0.16))], BIRD_WING, { stroke: INK, strokeWidth: 1.2 });
+  eng.sphere(p, 0.24, BIRD_BODY, { stroke: INK, strokeWidth: 1.2 });
+  const head = v3.add(p, v3.mul(fwd, 0.30));
+  eng.sphere(head, 0.15, lighten(BIRD_BODY, 0.12), { stroke: INK, strokeWidth: 1 });
+  eng.poly([v3.add(head, v3.mul(fwd, 0.26)),
+    v3.add(v3.add(head, v3.mul(fwd, 0.1)), v3.mul(side, 0.06)),
+    v3.add(v3.add(head, v3.mul(fwd, 0.1)), v3.mul(side, -0.06))], BEAK, { stroke: INK, strokeWidth: 1 });
+  for (const sgn of [-1, 1]) {
+    const sh1 = v3.add(v3.add(p, v3.mul(fwd, 0.12)), v3.mul(side, sgn * 0.1));
+    const sh2 = v3.add(v3.add(p, v3.mul(fwd, -0.18)), v3.mul(side, sgn * 0.1));
+    const tip1 = v3.add(v3.add(v3.add(p, v3.mul(fwd, 0.20)), v3.mul(side, sgn * 0.92)), [0, flap, 0]);
+    const tip2 = v3.add(v3.add(v3.add(p, v3.mul(fwd, -0.12)), v3.mul(side, sgn * 0.92)), [0, flap, 0]);
+    eng.poly([sh1, tip1, tip2, sh2], sgn > 0 ? BIRD_WING : shade(BIRD_WING, 0.88), { stroke: INK, strokeWidth: 1.2 });
+  }
+}
+function birdPos(b, u) {
+  const dx = Math.cos(b.ang) * 4.2, dz = Math.sin(b.ang) * 4.2;
+  const HY = 4.6, SY = 0.62;
+  let p;
+  if (u < 0.5) { const e = ease(u / 0.5); p = [b.tx + dx * (1 - e), HY + (SY - HY) * e, b.tz + dz * (1 - e)]; }
+  else { const e = ease((u - 0.5) / 0.5); p = [b.tx - dx * e, SY + (HY - SY) * e, b.tz - dz * e]; }
+  return { p, fwd: v3.norm([-dx, 0, -dz]) };
+}
+function drawPuffs() {
+  for (const pf of puffs) {
+    const k = pf.t / 0.45, a = (1 - k) * 0.7;
+    const col = 'rgba(120,110,100,' + a.toFixed(2) + ')';
+    for (let i = 0; i < 5; i++) {
+      const ang = i / 5 * PI2, rr = 0.15 + k * 0.4;
+      eng.sphere([pf.x + Math.cos(ang) * rr, 0.3 + k * 0.5, pf.z + Math.sin(ang) * rr], 0.06 * (1 - k) + 0.02, col, { highlight: col });
+    }
+  }
+}
+
+/* ---------- 2D overlays (right edge of the stage) ---------- */
+function panelBox(x, y, w, h) {
+  ctx.fillStyle = 'rgba(255,255,255,0.94)';
+  ctx.strokeStyle = INK; ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, y, w, h, 12); else ctx.rect(x, y, w, h);
+  ctx.fill(); ctx.stroke();
+}
+function boxLabel(text, x, y, opts) {
+  opts = opts || {};
+  ctx.font = (opts.weight || 700) + ' ' + (opts.size || 12.5) + 'px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = opts.color || '#475569';
+  ctx.textAlign = opts.align || 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(text, x, y);
+}
+function histBins(bins) {
+  const counts = new Array(bins).fill(0);
+  living().forEach(p => { counts[Math.min(bins - 1, Math.floor(p.trait * bins))]++; });
+  return counts;
+}
+function drawHistogram() {
+  const gw = Math.min(300, W * 0.34), gh = 116;
+  const gx = W - gw - 22, gy = 22;
+  panelBox(gx, gy, gw, gh);
+  const bins = 12, counts = histBins(bins), maxC = Math.max(1, ...counts);
+  const mx = gx + 16, my = gy + 26, mw = gw - 32, mh = gh - 52;
+  boxLabel('how many bugs of each colour', gx + gw / 2, gy + 16);
+  const bw = mw / bins;
+  for (let i = 0; i < bins; i++) {
+    const bh = (counts[i] / maxC) * mh;
+    ctx.fillStyle = ramp((i + 0.5) / bins);
+    ctx.strokeStyle = INK; ctx.lineWidth = 1.2;
+    ctx.fillRect(mx + i * bw + 1, my + mh - bh, bw - 2, Math.max(bh, 1));
+    ctx.strokeRect(mx + i * bw + 1, my + mh - bh, bw - 2, Math.max(bh, 1));
+  }
+  // where the ground sits on the same colour axis
+  const bx = mx + S.background * mw;
+  ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]);
+  ctx.beginPath(); ctx.moveTo(bx, my - 4); ctx.lineTo(bx, my + mh); ctx.stroke();
+  ctx.setLineDash([]);
+  boxLabel('ground', bx, my - 8, { size: 10.5, color: '#94a3b8' });
+  boxLabel('pale', mx, gy + gh - 8, { size: 10.5, color: '#94a3b8', align: 'left' });
+  boxLabel('dark', mx + mw, gy + gh - 8, { size: 10.5, color: '#94a3b8', align: 'right' });
+}
+function drawGraph() {
+  const gw = Math.min(300, W * 0.34), gh = 128;
+  const gx = W - gw - 22, gy = S.showHist ? 22 + 116 + 12 : 22;
+  panelBox(gx, gy, gw, gh);
+  const mx = gx + 44, my = gy + 26, mw = gw - 60, mh = gh - 50;
+  boxLabel('average colour over time', gx + gw / 2, gy + 16);
+  ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(mx, my + mh); ctx.lineTo(mx + mw, my + mh); ctx.stroke();
+  boxLabel('dark', mx - 8, my + 5, { size: 10.5, color: '#94a3b8', align: 'right' });
+  boxLabel('pale', mx - 8, my + mh + 4, { size: 10.5, color: '#94a3b8', align: 'right' });
+  const bgY = my + (1 - S.background) * mh;
+  ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]);
+  ctx.beginPath(); ctx.moveTo(mx, bgY); ctx.lineTo(mx + mw, bgY); ctx.stroke();
+  ctx.setLineDash([]);
+  boxLabel('ground', mx + mw - 4, bgY - 6, { size: 10.5, color: '#94a3b8', align: 'right' });
+  const n = history.length, span = Math.max(n - 1, 1);
+  ctx.strokeStyle = BRAND; ctx.lineWidth = 3; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  history.forEach((v, i) => {
+    const x = mx + (n <= 1 ? 0 : (i / span) * mw), y = my + (1 - v) * mh;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+  // vertical rules where the tour changed the world under the colony
+  marks.forEach(m => {
+    const x = mx + (n <= 1 ? 0 : (m.i / span) * mw);
+    ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(x, my); ctx.lineTo(x, my + mh); ctx.stroke();
+    ctx.setLineDash([]);
+    boxLabel(m.text, x, my - 6, { size: 10.5, color: '#b45309' });
+  });
+}
+/* The nursery's measuring instrument. Two bugs whose colours differ by 0.05
+   look identical side by side, so the difference is put on an axis: parent as
+   a line, each baby as a dot in its own colour. Small, and on both sides. */
+function drawClutchStrip() {
+  if (!nurseryParent) return;
+  const rows = Math.max(1, clutchDots.length);
+  const gw = Math.min(330, W * 0.4), gh = 52 + rows * 34;
+  const gx = W - gw - 22, gy = 22;
+  panelBox(gx, gy, gw, gh);
+  boxLabel('the parent (line) and its babies (dots)', gx + gw / 2, gy + 16);
+  const mx = gx + 18, mw = gw - 36, top = gy + 24, bot = gy + gh - 18;
+  ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(mx, bot); ctx.lineTo(mx + mw, bot); ctx.stroke();
+  const bx = mx + S.background * mw;
+  ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]);
+  ctx.beginPath(); ctx.moveTo(bx, top); ctx.lineTo(bx, bot); ctx.stroke();
+  ctx.setLineDash([]);
+  boxLabel('ground', bx, top - 1, { size: 10, color: '#94a3b8' });
+  const px = mx + nurseryParent.trait * mw;
+  ctx.strokeStyle = BRAND; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(px, top + 4); ctx.lineTo(px, bot); ctx.stroke();
+  clutchDots.forEach((c, r) => {
+    const base = top + 28 + r * 34;
+    stackDots(c.kids, 2.4).forEach(d => {
+      ctx.fillStyle = ramp(d.t); ctx.strokeStyle = INK; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(mx + d.t * mw, base - d.row * 11, 5, 0, PI2); ctx.fill(); ctx.stroke();
+    });
+  });
+  ctx.fillStyle = BRAND;
+  ctx.beginPath(); ctx.moveTo(px, bot - 1); ctx.lineTo(px - 5, bot + 7); ctx.lineTo(px + 5, bot + 7);
+  ctx.closePath(); ctx.fill();
+  boxLabel('pale', mx, gy + gh - 4, { size: 10.5, color: '#94a3b8', align: 'left' });
+  boxLabel('dark', mx + mw, gy + gh - 4, { size: 10.5, color: '#94a3b8', align: 'right' });
+}
+
+function drawReadout() {
+  if (!tagged) return;
+  // clear of the tour panel: this readout is the thing beat 4 asks you to
+  // watch, so it must never be underneath it
+  const x = panelCover() + 22, y = 22, w = 210, h = 54;
+  panelBox(x, y, w, h);
+  boxLabel('your tagged bug', x + w / 2, y + 18, { size: 12 });
+  ctx.fillStyle = ramp(tagged.trait);
+  ctx.strokeStyle = INK; ctx.lineWidth = 1.5;
+  ctx.fillRect(x + 16, y + 26, 26, 18); ctx.strokeRect(x + 16, y + 26, 26, 18);
+  boxLabel('its colour: ' + (tagged.trait * 100).toFixed(0) + '% dark', x + 52, y + 40, { size: 12.5, align: 'left', color: BRAND });
+}
+
+/* ---------- picking: clicks land on the colony, not a panel ---------- */
+function screenOf(b) { const q = eng.project([b.x, 0.2, b.z]); return q; }
+function bugAt(px, py) {
+  let best = null, bestD = 34;
+  for (const b of living()) {
+    const q = screenOf(b);
+    const d = Math.hypot(q.x - px, q.y - py);
+    if (d < bestD) { bestD = d; best = b; }
+  }
+  return best;
+}
+let pressAt = null, panDragging = false;
+canvas.addEventListener('pointerdown', e => { pressAt = [e.clientX, e.clientY]; panDragging = true; });
+canvas.addEventListener('pointerup', () => { panDragging = false; });
+canvas.addEventListener('pointercancel', () => { panDragging = false; });
+canvas.addEventListener('mousemove', e => {
+  const mode = activeClickMode();
+  if (!mode) { canvas.style.cursor = ''; return; }
+  const r = canvas.getBoundingClientRect();
+  canvas.style.cursor = (mode === 'ground' || bugAt(e.clientX - r.left, e.clientY - r.top)) ? 'pointer' : 'default';
+});
+canvas.addEventListener('click', e => {
+  const mode = activeClickMode();
+  if (!mode) return;
+  if (pressAt && Math.hypot(e.clientX - pressAt[0], e.clientY - pressAt[1]) > 6) return;   // that was a drag
+  const r = canvas.getBoundingClientRect();
+  const px = e.clientX - r.left, py = e.clientY - r.top;
+  if (mode === 'ground') { flipGround(); return; }
+  const b = bugAt(px, py);
+  if (!b) { flash('Click a bug — the small round bodies on the patch.'); return; }
+  if (mode === 'breed') {
+    if (b === nurseryParent) spawnClutch();
+    else flash('That is one of the babies. Click the parent — the bug ringed in purple.');
+    return;
+  }
+  if (mode === 'spot') judgeSpot(b);
+  else if (mode === 'tag') {
+    tagged = b;
+    answered.add('acted:' + step);
+    startRun(15);
+    renderPanel();
+  }
+});
+
+let flashMsg = null;
+function flash(text, t) { flashMsg = { text, t: t || 3.0 }; }
+
+/* The whole first puzzle: which bug will the bird take? Wrong clicks are
+   sorted into the misconceptions that actually produce them. */
+function judgeSpot(b) {
+  const mis = x => Math.abs(x.trait - S.background);
+  const best = living().reduce((a, c) => mis(c) > mis(a) ? c : a);
+  const m = mis(b);
+  if (b === best || m > mis(best) - 0.08) {
+    verdicts[step] = { hit: true, text: 'That is the one. It is the furthest in colour from the dirt it is standing on — so it is the one a bird notices.' };
+    answered.add(step);
+    // adjudicate: the bird takes the bug they picked
+    S.running = true; S.autoHunt = false; S.breed = false;
+    spawnHunt(b);
+    runTimer = 2.0;
+    renderPanel();
+    return;
+  }
+  if (m < 0.14) {
+    flash('That one is almost exactly the colour of the ground.');
+    say('That bug is almost exactly the colour of the ground it is on. From above, it is barely separable from the dirt — that is the <i>hardest</i> one to spot, not the easiest.');
+  } else if (b.trait > S.background) {
+    flash('Darker than the ground — but only slightly.');
+    say('Darker than the ground, yes, but only slightly. "Stands out" is about the <b>size</b> of the difference from the background, not which side of it you are on. Look for the biggest gap.');
+  } else {
+    flash('Closer to the ground colour than another bug is.');
+    say('Warmer, but there is a bug on the patch whose colour is further from the dirt than this one. Compare each bug with the ground right beside it, not with the other bugs.');
+  }
+}
+function say(html) {
+  const fb = document.getElementById('qFeedback');
+  if (fb) { fb.innerHTML = html; fb.classList.add('shown'); }
+}
+
+function flipGround() {
+  S.background = S.background > 0.5 ? 0.16 : 0.82;
+  marks.push({ i: history.length, text: 'ground flipped' });
+  answered.add('acted:' + step);
+  startRun(17, { hunt: true, breed: true });
+  renderPanel();
+}
+
+/* ---------- scripted runs: the colony is what settles a prediction ---------- */
+let runTimer = 0;
+function startRun(seconds, opts) {
+  opts = opts || {};
+  S.running = true;
+  S.autoHunt = opts.hunt !== false;
+  S.breed = opts.breed !== false;
+  runTimer = seconds;
+}
+function onRunEnd() {
+  S.running = false; S.autoHunt = false; S.breed = false;
+  // a bird frozen mid-swoop when the clock stops looks like a bug, and its
+  // target would stay flagged as already-hunted forever
+  birds.forEach(b => { if (b.target) b.target.targeted = false; });
+  birds = [];
+  renderPanel();
+}
+
+/* =========================================================================
+   PICTURES for the pictorial multiple choice
+   ========================================================================= */
+function svg(inner, vb) {
+  return '<svg viewBox="' + (vb || '0 0 104 58') + '" preserveAspectRatio="xMidYMid meet" aria-hidden="true">' + inner + '</svg>';
+}
+/* a miniature of the very histogram the stage draws: bars over a pale→dark
+   colour axis, with the ground's position marked in the same dashed grey */
+function histPic(weights, bgPos) {
+  const n = weights.length, bw = 96 / n;
+  const mx = Math.max(...weights) || 1;
+  let s = '';
+  for (let i = 0; i < n; i++) {
+    const h = (weights[i] / mx) * 34;
+    s += '<rect x="' + (4 + i * bw + 0.6).toFixed(1) + '" y="' + (44 - h).toFixed(1) +
+         '" width="' + (bw - 1.2).toFixed(1) + '" height="' + Math.max(h, 0.8).toFixed(1) +
+         '" fill="' + ramp((i + 0.5) / n) + '" stroke="#1a1a2e" stroke-width="0.6"/>';
+  }
+  s += '<line x1="4" y1="44" x2="100" y2="44" stroke="#94a3b8" stroke-width="0.8"/>';
+  if (bgPos !== undefined) {
+    const x = (4 + bgPos * 96).toFixed(1);
+    s += '<line x1="' + x + '" y1="6" x2="' + x + '" y2="44" stroke="#94a3b8" stroke-width="0.9" stroke-dasharray="3 2"/>';
+    s += '<text x="' + x + '" y="4.5" font-size="5" fill="#94a3b8" text-anchor="middle" font-family="system-ui">ground</text>';
+  }
+  s += '<text x="4" y="53" font-size="5.5" fill="#94a3b8" font-family="system-ui">pale</text>';
+  s += '<text x="100" y="53" font-size="5.5" fill="#94a3b8" text-anchor="end" font-family="system-ui">dark</text>';
+  return svg(s);
+}
+/* a miniature of the average-colour graph: the same axes, the same dashed
+   ground line, one purple trend */
+function linePic(vals, bgFrom, bgTo) {
+  const n = vals.length;
+  const px = i => 8 + (i / (n - 1)) * 92;
+  const py = v => 44 - v * 34;
+  let s = '<line x1="8" y1="6" x2="8" y2="44" stroke="#cbd5e1" stroke-width="0.9"/>' +
+          '<line x1="8" y1="44" x2="100" y2="44" stroke="#cbd5e1" stroke-width="0.9"/>';
+  if (bgFrom !== undefined) {
+    const half = 8 + 92 * 0.42;
+    s += '<line x1="8" y1="' + py(bgFrom).toFixed(1) + '" x2="' + half.toFixed(1) + '" y2="' + py(bgFrom).toFixed(1) +
+         '" stroke="#94a3b8" stroke-width="0.9" stroke-dasharray="3 2"/>';
+    s += '<line x1="' + half.toFixed(1) + '" y1="' + py(bgTo).toFixed(1) + '" x2="100" y2="' + py(bgTo).toFixed(1) +
+         '" stroke="#94a3b8" stroke-width="0.9" stroke-dasharray="3 2"/>';
+    s += '<line x1="' + half.toFixed(1) + '" y1="6" x2="' + half.toFixed(1) + '" y2="44" stroke="#f59e0b" stroke-width="0.9" stroke-dasharray="2 2"/>';
+  }
+  let d = '';
+  vals.forEach((v, i) => { d += (i ? ' L' : 'M') + px(i).toFixed(1) + ' ' + py(v).toFixed(1); });
+  s += '<path d="' + d + '" fill="none" stroke="' + BRAND + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+  s += '<text x="8" y="53" font-size="5.5" fill="#94a3b8" font-family="system-ui">start</text>';
+  s += '<text x="100" y="53" font-size="5.5" fill="#94a3b8" text-anchor="end" font-family="system-ui">later</text>';
+  return svg(s);
+}
+/* Dot-plot stacking: values closer together than `gap` (as a percentage of
+   the colour axis) are piled vertically instead of hidden behind each other. */
+function stackDots(vals, gapPct) {
+  const gap = gapPct / 100;
+  const out = [];
+  vals.slice().sort((a, b) => a - b).forEach(t => {
+    let row = 0;
+    while (out.some(d => d.row === row && Math.abs(d.t - t) < gap)) row++;
+    out.push({ t, row });
+  });
+  return out;
+}
+
+/* a miniature of the nursery strip: purple parent line, coloured baby dots,
+   dashed ground. Predicting the picture is predicting the instrument. */
+function clutchPic(parent, kids, bgPos, parentWas) {
+  const px = t => 6 + t * 92;
+  let s = '<line x1="6" y1="44" x2="98" y2="44" stroke="#cbd5e1" stroke-width="0.9"/>';
+  const gx = px(bgPos).toFixed(1);
+  s += '<line x1="' + gx + '" y1="9" x2="' + gx + '" y2="44" stroke="#94a3b8" stroke-width="0.9" stroke-dasharray="3 2"/>';
+  s += '<text x="' + gx + '" y="7" font-size="5" fill="#94a3b8" text-anchor="middle" font-family="system-ui">ground</text>';
+  if (parentWas !== undefined) {
+    const w = px(parentWas).toFixed(1);
+    s += '<line x1="' + w + '" y1="12" x2="' + w + '" y2="44" stroke="' + BRAND + '" stroke-width="1.6" stroke-dasharray="2 2" opacity="0.35"/>';
+    s += '<path d="M' + (+w + 3) + ' 16 L' + (px(parent) - 3).toFixed(1) + ' 16" stroke="' + BRAND +
+         '" stroke-width="1.2" opacity="0.6" marker-end=""/>' +
+         '<path d="M' + (px(parent) - 3).toFixed(1) + ' 16 l-3 -2 l0 4 z" fill="' + BRAND + '" opacity="0.6"/>';
+  }
+  s += '<line x1="' + px(parent).toFixed(1) + '" y1="12" x2="' + px(parent).toFixed(1) +
+       '" y2="44" stroke="' + BRAND + '" stroke-width="2"/>';
+  // stack dots that land on the same spot, so "all six identical" reads as six
+  // babies and not as one — the whole option turns on that count
+  stackDots(kids, 2.2).forEach(d => {
+    s += '<circle cx="' + px(d.t).toFixed(1) + '" cy="' + (40 - d.row * 5.6).toFixed(1) +
+         '" r="2.8" fill="' + ramp(d.t) + '" stroke="#1a1a2e" stroke-width="0.7"/>';
+  });
+  // a marker on the baseline as well as the line itself: when the babies are
+  // exact copies they stack right on top of the line and would hide it
+  s += '<path d="M' + px(parent).toFixed(1) + ' 43.5 l-3 4.5 l6 0 z" fill="' + BRAND + '"/>';
+  s += '<text x="6" y="55" font-size="5.5" fill="#94a3b8" font-family="system-ui">pale</text>';
+  s += '<text x="98" y="55" font-size="5.5" fill="#94a3b8" text-anchor="end" font-family="system-ui">dark</text>';
+  return svg(s);
+}
+
+function ripple(n, f) { const out = []; for (let i = 0; i < n; i++) out.push(f(i / (n - 1))); return out; }
+
+/* =========================================================================
+   THE PUZZLE SEQUENCE
+   ========================================================================= */
+let step = 0;
+const answered = new Set();
+const ruled = new Set();
+const verdicts = {};
+
+const steps = [
+  /* 0 — the trailer. No question, no click: the finished thing, turning by
+     itself, so the learner knows what the flat opening beat is heading for. */
+  {
+    id: 'trailer',
+    intro: true,
+    title: 'A colony of bugs, and a bird.',
+    body: 'Every bug is born a slightly different colour. The bird eats the ones it can see. That is the whole machine — and you are about to build it, one piece at a time.',
+    onEnter() {
+      seedColony(34, 0.5, 0.46);
+      S.background = 0.82; S.selection = 2.0; S.mutation = 0.09;
+      S.showHist = false; S.showGraph = false;
+      history = [meanTrait()]; marks = [];
+      setPose('trail');
+      startRun(999, { hunt: true, breed: true });
+    },
+    onLeave() { onRunEnd(); }
+  },
+
+  /* 1 — spot the standout. A click on the colony, judged by contrast. */
+  {
+    id: 'spot',
+    title: 'Which one gets eaten?',
+    body: 'A patch of dark peat, seen flat-on from directly above, with a colony of bugs on it. Drag to pan across the patch; scroll to zoom. A bird is circling. It cannot eat what it does not notice.',
+    pick: { prompt: 'Click the bug you think the bird spots first.' },
+    hint: 'Compare each bug with the dirt right beside it.',
+    reveal: 'Nothing about that bug was <i>wrong</i> — a pale bug on pale sand would have been the safest one on the patch. What got it caught was the <b>gap between its colour and the ground\'s</b>. Camouflage is a relationship, not a property.',
+    onEnter() {
+      seedColony(16, 0.45, 0.42);
+      S.background = 0.82; S.selection = 2.0; S.mutation = 0.06;
+      S.showHist = false; S.showGraph = false;
+      S.running = true; S.autoHunt = false; S.breed = false; runTimer = 0;
+      setPose('topIn');
+    },
+    requiresAction: () => birds.length === 0,
+    actionHint: 'Watch.'
+  },
+
+  /* 2 — the nursery. Where the variation comes from, shown on one animal.
+     Placed here on purpose: beat 1 needed only a single moment and a single
+     bird, so it could be run before heredity was ever mentioned. Everything
+     after this beat is about a colony CHANGING ACROSS GENERATIONS, which is
+     meaningless until the learner has seen what a generation does. Putting
+     it here also lets the following beat stop asserting the breeding rule
+     and simply use one the learner has already derived. */
+  {
+    id: 'clutch',
+    title: 'Where do new bugs come from?',
+    body: 'Zoom right in on one bug on the same dark patch. No birds, no other parents, nothing else happening. It is about to have a clutch of six babies.',
+    question: {
+      prompt: 'Predict where the six babies land. The purple line is the parent\'s colour; the dots are the babies.',
+      grid: true,
+      pics: [
+        clutchPic(0.45, [0.45, 0.45, 0.45, 0.45, 0.45, 0.45], 0.82),
+        clutchPic(0.45, [0.41, 0.44, 0.465, 0.485, 0.425, 0.505], 0.82),
+        clutchPic(0.45, [0.66, 0.70, 0.745, 0.685, 0.72, 0.775], 0.82),
+        clutchPic(0.45, [0.06, 0.21, 0.44, 0.60, 0.79, 0.95], 0.82),
+        clutchPic(0.80, [0.78, 0.80, 0.815, 0.795, 0.83, 0.775], 0.82, 0.45)
+      ],
+      correct: 1,
+      verdicts: [
+        'Exact copies, all six sitting on the parent\'s line. Then a colony could only ever contain colours it already had — and no colony could ever contain a colour that was not in its very first bugs. Watch where the dots actually fall.',
+        'Near the parent, a little to each side. That is the prediction to beat — and watch <i>which</i> side, because that is the whole question.',
+        'Every baby nudged toward the ground colour. This is the single most tempting idea in evolution, and it is the one this demo exists to kill: nothing in a bug can measure the dirt, and a baby is made before it has ever been hunted. If babies could aim at what was <i>needed</i>, camouflage would take one generation, not thousands. Run it and watch which side of the line the dots fall on.',
+        'A clutch scattered right across pale-to-dark would make the babies barely related to the parent at all — the parent\'s colour would carry no information about its children, and nothing could ever accumulate. The tweak at birth is real, but it is <b>small</b>: a nudge, not a reroll.',
+        'You moved the parent. An adult bug is not repainted by having children — the arrow you drew is the change this model never makes anywhere. Keep your eye on the purple line while the clutch appears: it does not move.'
+      ]
+    },
+    pickAfter: 'breed',
+    actionHint: 'Click the parent — the bug ringed in purple — for a second clutch. One clutch could be luck.',
+    requiresAction: () => clutchCount >= 2,
+    reveal: 'Two clutches, and the same shape both times: the babies land <b>near</b> the parent, on <b>both</b> sides of it, and the parent\'s own line never moved. The dark ground is off to the right and nothing drifted toward it. That is the raw material — inheritance that is close but not exact, and errors with no preferred direction. Now put a bird back over it.',
+    onEnter() {
+      S.background = 0.82; S.selection = 2.0; S.mutation = 0.06;
+      S.showHist = false; S.showGraph = false; S.showClutch = true;
+      seedNursery(0.45);
+      frameHalf = 2.6;
+      setPose('nurse');
+      startRun(999, { hunt: false, breed: false });
+    },
+    onAnswer() { spawnClutch(); },
+    onLeave() { S.running = false; }
+  },
+
+  /* 3 — the distribution, predicted as a shape before it is seen */
+  {
+    id: 'shape',
+    title: 'Now let a whole colony breed.',
+    body: 'Back out to the full patch of dark peat. The birds hunt, and every survivor has clutches like the one you just watched. Let that run for a few hundred meals.',
+    question: {
+      prompt: 'Which picture shows how the colony\'s colours will be spread out at the end?',
+      pics: [
+        histPic([6, 5, 4, 3, 2, 1.5, 1, 0.6], 0.82),
+        histPic([0.5, 0.7, 1, 1.4, 2.2, 3.6, 5.5, 6], 0.82),
+        histPic([3, 3.2, 3, 3.3, 3.1, 3, 3.2, 3], 0.82),
+        histPic([5, 3, 1, 0.5, 0.5, 1, 3, 5], 0.82)
+      ],
+      correct: 1,
+      verdicts: [
+        'You piled them up at the <b>pale</b> end — the far side of the dashed ground line. Those are exactly the bugs the birds can see. On this ground, pale is the dangerous colour.',
+        'That is the prediction to beat: the pile ends up sitting on the ground colour. Watch it happen.',
+        'You kept the spread flat, as it started. That would mean the birds took bugs evenly across all colours — but the chance of being spotted depends on how far the bug is from the dirt, so the pale end loses far more of its members.',
+        'Two separate humps would need something splitting the colony into two kinds. Here colour is a smooth dial, and the babies land near their parents, so the colony stays one connected pile — it just slides.'
+      ]
+    },
+    reveal: 'The pile slid until it sat under the ground line. Notice what it did <i>not</i> do: it did not jump there. It moved by having the pale side eaten, one bug at a time, faster than the dark side.',
+    onEnter() {
+      seedColony(20, 0.42, 0.4);
+      S.background = 0.82; S.selection = 2.0; S.mutation = 0.06;
+      S.showHist = true; S.showGraph = false;
+      setPose('top');
+    },
+    onAnswer() { startRun(15); },
+    requiresAction: () => !S.running,
+    actionHint: 'The colony is running — watch the bars.'
+  },
+
+  /* 3 — the individual vs the population. The Lamarck beat. */
+  {
+    id: 'individual',
+    title: 'Did any bug change colour?',
+    body: 'The colony as a whole got darker. That is a fact about the <i>pile</i>. Now pick one bug out of it and follow that single animal.',
+    question: {
+      prompt: 'Predict: as the colony darkens over the next few hundred meals, the bug you tag will…',
+      choices: [
+        'gradually darken to match the ground',
+        'stay exactly the colour it is now',
+        'darken only if it survives long enough'
+      ],
+      correct: 1,
+      verdicts: [
+        'This is the most common idea about evolution, and it is the one the simulation is built to test. Nothing in the model looks at the ground and adjusts a bug. Tag one and watch its swatch.',
+        'That is the prediction. Tag a bug and hold it against the moving pile.',
+        'Surviving longer does not repaint an animal — it only means it gets more chances to have babies. Tag one and watch whether its own colour ever moves.'
+      ]
+    },
+    pickAfter: 'tag',
+    actionHint: 'Click any bug on the patch to tag it (it is safe from the birds while tagged).',
+    requiresAction: () => !!tagged && !S.running && answered.has('acted:' + step),
+    reveal: 'Its swatch never moved. <b>No individual evolved.</b> What changed was who was still there to be counted: the population\'s average slid because pale bugs were removed and dark bugs had more babies. Evolution is a statement about a <i>distribution</i>, not about an animal.',
+    onEnter() {
+      S.showHist = true; S.showGraph = false;
+      tagged = null;             // the nursery's parent must not pre-satisfy this gate
+      setPose('topIn');
+    }
+  },
+
+  /* 4 — selection consumes variation; mutation is the only source of it */
+  {
+    id: 'variation',
+    title: 'What happens to the variety?',
+    body: 'The birds have been removing the outliers on the pale side for a long time now. Suppose babies were born as <b>exact</b> copies of their parent — no random tweak at all.',
+    question: {
+      prompt: 'With copying made perfect, what does the spread of colours do over the next few hundred meals?',
+      pics: [
+        histPic([0.3, 0.4, 0.6, 1, 1.8, 3.2, 5, 5.6], 0.82),
+        histPic([0.1, 0.1, 0.2, 0.3, 0.6, 1.4, 6, 1.2], 0.82),
+        histPic([1.4, 1.6, 2, 2.6, 3.4, 4.2, 5, 5.4], 0.82)
+      ],
+      correct: 1,
+      verdicts: [
+        'That is roughly the spread you already have — it stays as wide as it is now. But every bird strike deletes a colour from the colony, and with perfect copying nothing ever puts a new one back.',
+        'Yes: it collapses to a spike. Run it and watch the bars narrow.',
+        'A <i>wider</i> spread needs a source of new colours. Perfect copying has none: children land exactly on their parents, and deaths only remove colours. Nothing in this world can widen the pile.'
+      ]
+    },
+    reveal: 'Selection is a <b>filter</b>: it can only remove variation, never create it. Once the spread collapses to a spike, the colony has nothing left to select among — and if the world changed now, it would be stuck. Mutation, the thing that looks like a copying error, is the only source of new material. We are switching it back on.',
+    onEnter() {
+      S.showHist = true; S.showGraph = false;
+      S.mutation = 0;
+      tagged = null;             // the previous beat's bug has made its point
+      setPose('top');
+    },
+    onAnswer() { startRun(14); },
+    requiresAction: () => !S.running,
+    actionHint: 'Running with perfect copying — watch the bars.',
+    onLeave() { S.mutation = 0.09; }
+  },
+
+  /* 5 — change the world under them, and predict the TREND as a shape */
+  {
+    id: 'flip',
+    title: 'Change the ground.',
+    body: 'The colony is now well matched to dark peat, with mutation switched back on. Below the histogram is the colony\'s average colour over time. You are about to flip the patch to pale sand under their feet.',
+    question: {
+      prompt: 'Which picture shows what the average does after the flip? (The dashed line is the ground; the orange line is the moment you flip it.)',
+      pics: [
+        linePic(ripple(14, u => u < 0.42 ? 0.82 : 0.16), 0.82, 0.16),
+        linePic(ripple(14, u => u < 0.42 ? 0.82 : 0.82 - 0.6 * ((u - 0.42) / 0.58)), 0.82, 0.16),
+        linePic(ripple(14, () => 0.82), 0.82, 0.16),
+        linePic(ripple(14, u => u < 0.42 ? 0.82 : Math.min(0.95, 0.82 + 0.5 * (u - 0.42))), 0.82, 0.16)
+      ],
+      correct: 1,
+      verdicts: [
+        'An instant jump would mean every bug repainted itself the moment the ground changed. Nothing can move the average except births and deaths, and both take time.',
+        'A slide, taking many meals. Flip the ground and see how closely it matches.',
+        'A flat line would mean the birds stopped caring about contrast. They did not — the same rule now points the other way, because the bugs that match the ground are now the pale ones.',
+        'Going further dark would need the dark bugs to be the safe ones. After the flip they are the conspicuous ones: the arrow of selection reversed the instant the ground did.'
+      ]
+    },
+    pickAfter: 'ground',
+    actionHint: 'Click the ground to flip it.',
+    requiresAction: () => !S.running && answered.has('acted:' + step),
+    reveal: 'Same rule, opposite direction — and it costs the colony a long stretch of being eaten to get there. Notice how much slower the second slide is: the colony had to wait for mutation to rebuild the pale variation the first slide had eaten away.',
+    onEnter() {
+      S.showHist = true; S.showGraph = true;
+      S.mutation = 0.09;
+      setPose('top');
+    }
+  },
+
+  /* 6 — take the predator away: motion without direction */
+  {
+    id: 'drift',
+    title: 'Send the birds away.',
+    body: 'No predators at all now. Babies are still born slightly off their parent\'s colour; the ground is still pale sand. Nothing is eating anything.',
+    question: {
+      prompt: 'With no birds, what does the average colour do?',
+      pics: [
+        linePic(ripple(16, () => 0.2)),
+        linePic([0.2, 0.24, 0.21, 0.28, 0.33, 0.30, 0.37, 0.34, 0.41, 0.46, 0.43, 0.5, 0.47, 0.53, 0.58, 0.55]),
+        linePic(ripple(16, u => 0.2 + 0.62 * u)),
+        linePic(ripple(16, u => 0.2 + 0.3 * u))
+      ],
+      captions: ['', '', '', ''],
+      correct: 1,
+      verdicts: [
+        'Perfectly flat would need the tweaks at birth to cancel exactly, every generation, forever. They are random, so in a small colony they do not: the average takes a random walk.',
+        'A wandering line with no destination. Run it.',
+        'A steady climb toward dark needs something <i>preferring</i> dark. With no birds there is nothing doing any preferring — mutation is symmetric, as likely to lighten a baby as to darken it.',
+        'A slow but definite trend still needs a direction, and there is none on offer here. Any drift you see is undirected: it is as likely to go the other way if you run it again.'
+      ]
+    },
+    reveal: 'Colour still changed — but it went <b>nowhere in particular</b>. That is the control experiment: mutation alone gives you motion, and only selection gives you direction. Camouflage is not what randomness does; it is what randomness does once something is eating the mismatches.',
+    onEnter() {
+      S.showHist = true; S.showGraph = true;
+      S.background = 0.16; S.mutation = 0.09;
+      marks.push({ i: history.length, text: 'birds gone' });
+      setPose('top');
+    },
+    onAnswer() { startRun(16, { hunt: false, breed: true }); },
+    requiresAction: () => !S.running,
+    actionHint: 'Running with no predators.'
+  },
+
+  /* 7 — the closing beat, and the only one that earns 3D */
+  {
+    id: 'bird',
+    title: 'From the bird\'s side.',
+    body: 'Everything so far was seen from straight above, which is the fair way to compare a bug with the dirt beside it. A bird arrives at a low angle instead. The camera is yours now — drag to orbit, scroll to zoom.',
+    question: {
+      prompt: 'One last thing to pin down. Which list is <i>exactly</i> what this colony needed in order to end up camouflaged?',
+      choices: [
+        'Bugs that sense the ground and adapt to it',
+        'Variation in colour, colour passed to the babies, and a bird that takes the mismatched ones',
+        'Enough time — given long enough, any population becomes camouflaged',
+        'Mutations that happen to be useful more often than useless'
+      ],
+      correct: 1,
+      retry: true,
+      verdicts: [
+        'You watched a tagged bug hold its colour while the colony moved around it. Nothing here senses anything: remove the bird and the colony wanders aimlessly, ground or no ground.',
+        'That is the whole machine, and it has exactly three parts: <b>variation</b>, <b>heredity</b>, <b>differential survival</b>. Knock out any one of them and you watched what happens — perfect copying froze the colony in place, and no bird left it drifting.',
+        'Time was not enough on its own. With the birds sent away, the colony had all the time in the world and still went nowhere in particular.',
+        'The mutations in this model are blind — as likely to lighten a baby as to darken it, and none of them knew what colour the ground was. The <i>usefulness</i> was not in the mutation; it was supplied afterwards, by which bugs got eaten.'
+      ]
+    },
+    reveal: 'Every bug you have watched was born with a fixed colour it never changed, and none of them was trying to match anything. The matching was done, entirely, by the ones that were removed.',
+    onEnter() {
+      S.showHist = true; S.showGraph = true;
+      orbitAllowed = true;
+      setPose('bird');
+      startRun(999, { hunt: true, breed: true });
+    },
+    hint: 'Drag to orbit · scroll to zoom.'
+  }
+];
+const N_STEPS = steps.length;
+const N_PUZZLES = steps.filter(s => !s.intro).length;
+let _pn = 0;
+steps.forEach(s => { s.label = s.intro ? 'What we are building' : 'Puzzle ' + (++_pn) + ' of ' + N_PUZZLES; });
+
+/* ---------- gating: predict → act → reveal ---------- */
+function gateState() {
+  const s = steps[step];
+  // an intro slide has nothing to commit: it is never gated
+  const committed = answered.has(step) || !!s.intro;
+  const acted = !s.requiresAction || s.requiresAction();
+  return {
+    s, committed, acted,
+    showQ: !committed,
+    showAction: committed && !acted,
+    gate: !committed || !acted
+  };
+}
+function activeClickMode() {
+  const s = steps[step], g = gateState();
+  if (s.pick && !g.committed) return 'spot';
+  // once the click has been made the run is adjudicating it — a second click
+  // would silently restart the experiment
+  // the nursery is always "running" (the babies walk about), so its click mode
+  // is not gated on the sim being idle the way the scripted runs are
+  if (s.pickAfter === 'breed') return (g.committed && !g.acted) ? 'breed' : null;
+  if (s.pickAfter && g.committed && !g.acted && !S.running) return s.pickAfter === 'ground' ? 'ground' : 'tag';
+  return null;
+}
+
+function renderQuestion(q) {
+  const pics = !!q.pics;
+  const items = pics ? q.pics : q.choices;
+  const body = items.map((c, i) => {
+    let cls = pics ? 'pic-choice' : 'q-choice';
+    if (q.grid) cls += ' wide';
+    if (ruled.has(step + ':' + i)) cls += ' ruled-out';
+    return '<button class="' + cls + '" onclick="tourChoice(' + i + ')">' + c +
+      (pics && q.captions && q.captions[i] ? '<span class="cap">' + q.captions[i] + '</span>' : '') + '</button>';
+  }).join('');
+  return '<div class="question"><p class="q-prompt">' + q.prompt + '</p>' +
+    '<div class="' + (pics ? 'pic-choices' + (q.grid ? ' grid' : '') : 'q-choices') + '">' + body + '</div>' +
+    '<div class="q-feedback" id="qFeedback"></div></div>';
+}
+function renderPick(p) {
+  return '<div class="question"><p class="q-prompt">' + p.prompt + '</p>' +
+    '<div class="q-feedback" id="qFeedback"></div></div>';
+}
+
+function renderPanel() {
+  const s = steps[step], g = gateState();
+  const revealed = answered.has('reveal:' + step);
+  const needsReveal = !g.gate && !!(s.reveal && !revealed);
+
+  let html = '<h2>' + s.title + '</h2><p>' + s.body + '</p>';
+  if (g.showQ && s.question) html += renderQuestion(s.question);
+  else if (g.showQ && s.pick) html += renderPick(s.pick);
+  const v = verdicts[step];
+  if (v && !g.showQ) html += '<div class="verdict ' + (v.hit ? 'ok' : 'no') + '">' + v.text + '</div>';
+  if (g.showAction && (s.actionHint || (s.pick && s.hint))) {
+    html += '<p class="pick-hint">' + (s.actionHint || s.hint) + '</p>';
+  }
+  if (g.showQ && s.pick && s.hint) html += '<p class="pick-hint">' + s.hint + '</p>';
+  if (s.reveal && !g.gate) html += '<div class="reveal' + (revealed ? ' shown' : '') + '">' + s.reveal + '</div>';
+  if (s.hint && !s.pick) html += '<p class="canvas-hint">' + s.hint + '</p>';
+
+  const last = step === N_STEPS - 1;
+  if (!g.gate) {
+    const label = needsReveal ? 'Reveal' : (last ? 'Done' : 'Continue');
+    html += '<button class="nav-btn continue-btn' + (needsReveal ? ' reveal-mode' : '') +
+      '" onclick="tourPrimary()"' + ((last && !needsReveal) ? ' disabled' : '') + '>' + label + '</button>';
+  }
+
+  tourPanel.innerHTML =
+    '<div class="panel-head"><div class="head-row">' +
+      '<button class="foot-btn" onclick="tourNav(-1)"' + (step === 0 ? ' disabled' : '') + '>‹ Prev</button>' +
+      '<div class="step-label">' + s.label + '</div>' +
+      '<button class="foot-btn" onclick="tourNav(1)"' + ((g.gate || last) ? ' disabled' : '') + '>Next ›</button>' +
+    '</div><div class="puzzle-rail">' +
+      steps.map((_, i) => '<i class="' + (answered.has(i) ? 'done' : (i === step ? 'now' : '')) + '"></i>').join('') +
+    '</div></div>' +
+    '<div class="panel-scroll">' + html + '</div>';
+}
+
+function enterStep(i) {
+  step = Math.max(0, Math.min(N_STEPS - 1, i));
+  flashMsg = null;
+  const s = steps[step];
+  // the nursery is the only beat that owns a single named bug and a tight
+  // frame; every other beat is back on the full patch, whichever way you
+  // arrived at it
+  if (s.id !== 'clutch') { S.showClutch = false; nurseryParent = null; frameHalf = HALF; }
+  if (s.onEnter) s.onEnter();
+  renderPanel();
+}
+
+function commit() {
+  answered.add(step);
+  const s = steps[step];
+  if (s.onAnswer) s.onAnswer();
+  renderPanel();
+}
+
+window.tourChoice = function (i) {
+  const s = steps[step], q = s.question;
+  if (q.retry) {
+    // no simulation left to settle this one, so a wrong pick is answered with
+    // the reason it is wrong and the question stays open
+    if (i === q.correct) { verdicts[step] = { hit: true, text: q.verdicts[i] }; commit(); return; }
+    ruled.add(step + ':' + i);
+    renderPanel();
+    say(q.verdicts[i]);
+    const btns = document.querySelectorAll('.q-choice, .pic-choice');
+    if (btns[i]) { btns[i].classList.add('wrong-pick'); setTimeout(() => btns[i].classList.remove('wrong-pick'), 350); }
+    return;
+  }
+  // a PREDICTION is committed once; the colony, not a retry loop, adjudicates it
+  verdicts[step] = { hit: i === q.correct, text: q.verdicts[i] };
+  commit();
+};
+
+window.tourPrimary = function () {
+  const s = steps[step];
+  if (s.reveal && !answered.has('reveal:' + step)) { answered.add('reveal:' + step); renderPanel(); return; }
+  if (step < N_STEPS - 1) { if (s.onLeave) s.onLeave(); enterStep(step + 1); }
+};
+window.tourNav = function (d) {
+  const s = steps[step];
+  if (d > 0 && gateState().gate) return;
+  if (d > 0 && s.onLeave) s.onLeave();
+  enterStep(step + d);
+};
+
+/* =========================================================================
+   FRAME
+   ========================================================================= */
+let lastT = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000);
+  lastT = now;
+  simT += dt;
+  // the trailer turns on its own — the learner is not asked to drive anything
+  if (step === 0) camT.yaw += dt * 0.22;
+  stepCamera(dt);
+
+  if (S.running) {
+    updateEcosystem(dt * S.speed);
+    wander(dt);
+    sampleTimer += dt;
+    if (sampleTimer >= 0.3) {
+      sampleTimer = 0;
+      history.push(meanTrait());
+      if (history.length > 260) { history.shift(); marks.forEach(m => m.i--); marks = marks.filter(m => m.i >= 0); }
+    }
+  }
+  if (runTimer > 0) {
+    runTimer -= dt;
+    if (runTimer <= 0) { runTimer = 0; onRunEnd(); }
+  }
+  // a gate that closes on its own (the scripted bird finishing its swoop)
+  const g = gateState();
+  if (g.committed && g.acted && steps[step].requiresAction && !answered.has('gated:' + step)) {
+    answered.add('gated:' + step);
+    renderPanel();
+  }
+  if (flashMsg) { flashMsg.t -= dt; if (flashMsg.t <= 0) flashMsg = null; }
+
+  ctx.clearRect(0, 0, W, H);
+  eng.begin(W, H);
+
+  // depthBias pushes the whole plane behind every bug: with one depth per
+  // primitive, far-side bugs otherwise vanish under the ground
+  eng.poly([[-6, 0, -6], [6, 0, -6], [6, 0, 6], [-6, 0, 6]], ramp(S.background),
+    { stroke: INK, strokeWidth: 2, depthBias: 100 });
+
+  for (const b of POP) drawBug(b);
+  for (const b of birds) {
+    const u = b.t / b.dur;
+    if (u < 0 || u >= 1) continue;
+    const { p, fwd } = birdPos(b, u);
+    drawBird(p, fwd, b.wing);
+  }
+  drawPuffs();
+  eng.flush(ctx);
+
+  if (S.showHist) drawHistogram();
+  if (S.showGraph) drawGraph();
+  if (S.showClutch) drawClutchStrip();
+  drawReadout();
+
+  if (flashMsg) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, flashMsg.t / 0.5);
+    ctx.font = '700 16px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#b91c1c';
+    ctx.fillText(flashMsg.text.replace(/<[^>]*>/g, ''), W / 2, 40);
+    ctx.restore();
+  }
+
+  requestAnimationFrame(frame);
+}
+
+resize();
+enterStep(0);
+// open already framed rather than easing in from an arbitrary distance
+if (flatMode) {
+  camT.dist = fitDist(camT.fit);
+  eng.cam.target[0] = homeX();
+} else {
+  eng.cam.target[0] = 0;
+}
+eng.cam.dist = camT.dist;
+eng.cam.yaw = camT.yaw; eng.cam.pitch = camT.pitch; eng.cam.focal = camT.focal;
+window.BOOT_DONE = true;
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

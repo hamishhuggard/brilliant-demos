@@ -1,0 +1,1680 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Electric Fields</title>
+<link rel="icon" type="image/svg+xml" href="img/favicon.svg">
+<link rel="apple-touch-icon" href="img/favicon-180.png">
+<link rel="stylesheet" href="css/sim.css">
+<style>
+    /* Panel tokens — deliberately the same set circuits.html uses, so the two
+       demos read as one product. Anything new in this panel must reach for one
+       of these rather than inventing a hex. */
+    :root {
+        --panel-w: 400px;
+        --brand: #6F2DA8;              /* the "you are being asked something" colour */
+        --brand-soft: rgba(111, 45, 168, 0.12);
+        --line: #e2e8f0;
+        --line-2: #cbd5e1;
+        --surface: #fbfcfe;
+        --surface-2: #f8fafc;
+        --text: #1e293b;
+        --text-2: #475569;
+        --text-3: #64748b;
+        --text-4: #94a3b8;
+        --ok-bg: #f0fdf4; --ok-line: #bbf7d0; --ok-ink: #166534;
+        --no-bg: #fef2f2; --no-line: #fca5a5; --no-ink: #b91c1c;
+    }
+    #tour-panel {
+        position: fixed;
+        left: 0; top: 0; bottom: 0;
+        width: 400px;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        background: #fff;
+        border-right: 1px solid var(--line);
+        box-shadow: 4px 0 16px -8px rgba(0,0,0,0.10);
+        z-index: 20;
+        font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+        color: var(--text);
+    }
+    @media (max-width: 820px) {
+        #tour-panel { position: fixed; left: 0; right: 0; top: auto; bottom: 0; width: auto;
+                      border-right: none; border-top: 1px solid var(--line); max-height: 58vh; }
+    }
+    /* A flex column with justify-content:center makes overflow above the centre
+       line unreachable — the scrollbar simply cannot get to it. So the scroller
+       stays a plain column and the CONTENT is centred with auto margins, which
+       collapse to zero as soon as the content is taller than the box. */
+    #tour-panel .panel-scroll {
+        flex: 1; min-height: 0; overflow-y: auto;
+        display: flex; flex-direction: column;
+        padding: 26px 30px;
+    }
+    #tour-panel .panel-scroll > .scroll-inner { flex: none; margin: auto 0; width: 100%; }
+    /* .panel-head base styling (padding/border/background/layout) now comes
+       entirely from the shared sim.css rule, whose padding-top:48px reserves
+       room for the fixed .home-link pill — a local override here previously
+       reset padding-top back down and let the pill overlap this row. */
+    #tour-panel .head-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    #tour-panel .back-row { display: flex; align-items: center; justify-content: space-between; }
+    #tour-panel .back-link { font-size: 12.5px; font-weight: 700; color: var(--text-4); text-decoration: none; }
+    #tour-panel .back-link:hover { color: var(--brand); }
+    #tour-panel .foot-btn {
+        padding: 6px 12px; font-size: 14px; font-weight: 700; font-family: inherit;
+        white-space: nowrap;
+        background: transparent; color: var(--text-2); border: 1px solid var(--line-2); border-radius: 7px;
+        cursor: pointer; transition: background 0.15s ease, color 0.15s ease;
+    }
+    #tour-panel .foot-btn:hover:not(:disabled) { background: #f1f5f9; color: var(--text); }
+    #tour-panel .foot-btn:disabled { opacity: 0.3; cursor: default; }
+    #tour-panel .continue-btn { width: 100%; margin-top: 4px; }
+    #tour-panel .step-label { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; color: var(--brand); text-transform: uppercase; }
+    #tour-panel h2 { font-size: 20px; margin: 0 0 8px; color: var(--text); }
+    #tour-panel p { font-size: 16px; line-height: 1.55; color: var(--text-2); margin: 0 0 12px; }
+    #tour-panel .reveal {
+        font-size: 15px; background: var(--ok-bg); border: 1px solid var(--ok-line); color: var(--ok-ink);
+        border-radius: 8px; padding: 8px 10px; margin-bottom: 12px;
+        max-height: 0; opacity: 0; overflow: hidden;
+        transition: max-height 0.4s ease, opacity 0.4s ease, padding 0.4s ease, margin 0.4s ease;
+        padding-top: 0; padding-bottom: 0; margin-bottom: 0;
+    }
+    #tour-panel .reveal.shown { max-height: 320px; opacity: 1; padding: 8px 10px; margin-bottom: 12px; }
+    /* the verdict on a committed prediction: green when the sim agreed with
+       them, amber when it didn't — never red, because a wrong prediction that
+       you then watched fail is the whole mechanism, not a mistake */
+    #tour-panel .verdict {
+        font-size: 15px; border-radius: 8px; padding: 8px 10px; margin-bottom: 12px;
+        background: #fffbeb; border: 1px solid #fde68a; color: #92400e;
+    }
+    #tour-panel .verdict.hit { background: var(--ok-bg); border-color: var(--ok-line); color: var(--ok-ink); }
+    #tour-panel .nav-btn {
+        padding: 9px 18px; font-weight: 700; font-size: 15px; background: var(--text); color: #fff;
+        border: none; border-radius: 8px; cursor: pointer; transition: background 0.2s ease, transform 0.15s ease;
+    }
+    #tour-panel .nav-btn:active { transform: scale(0.95); }
+    #tour-panel .nav-btn.reveal-mode { background: var(--brand); }
+    #tour-panel .nav-btn:disabled { opacity: 0.35; cursor: default; }
+    #tour-panel .progress { flex: none; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
+    #tour-panel .progress span { display: block; height: 100%; background: var(--brand); border-radius: 3px; transition: width 0.35s ease; }
+    #tour-panel .question { margin-bottom: 12px; }
+    #tour-panel .q-prompt { font-size: 16px; font-weight: 600; color: #334155; margin: 0 0 8px; }
+    #tour-panel .q-choices { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+    #tour-panel .q-choice {
+        text-align: left; font-size: 15px; padding: 9px 12px; background: var(--surface-2);
+        border: 1px solid var(--line); border-radius: 8px; color: #334155; cursor: pointer;
+        font-family: inherit;
+        transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+    }
+    #tour-panel .q-choice:hover { background: #f1f5f9; border-color: var(--line-2); }
+    /* Pictorial multichoice. Every prediction in this tour is a prediction about
+       a SHAPE — where the arrows point, how the lines run. Naming the shape in
+       words ("evenly spaced parallel lines") hands over the answer and adds a
+       translation step on top; so the options are drawn, and the learner picks
+       the picture that matches what they think will happen. */
+    #tour-panel .q-choices.pics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    #tour-panel .q-choices.pics .q-choice { padding: 6px; display: block; }
+    #tour-panel .q-choices.pics .q-choice svg { display: block; width: 100%; height: auto; border-radius: 5px; background: #fff; }
+    #tour-panel .q-choice.wrong-pick { background: var(--no-bg); border-color: var(--no-line); animation: shake 0.35s; }
+    /* The stacked picture+caption options (.q-list / .q-opt) are house style and
+       now live in css/sim.css, shared with shm-pendulum.html. */
+    @keyframes shake { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+    #tour-panel .pick-hint { font-size: 14px; color: var(--brand); font-weight: 600; margin: 0 0 8px; display: flex; align-items: center; gap: 6px; }
+    #tour-panel .pick-hint::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--brand); flex: none; animation: pulse 1.6s ease-in-out infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.7); } }
+    #tour-panel .q-feedback { font-size: 14px; line-height: 1.45; color: var(--no-ink); opacity: 0; transition: opacity 0.2s ease; }
+    #tour-panel .q-feedback.shown { opacity: 1; }
+    #tour-panel .num-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+    #tour-panel .num-row input {
+        width: 90px; padding: 9px 12px; font-size: 16px; font-weight: 700; font-family: inherit;
+        color: var(--text); background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 8px; outline: none;
+        transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    #tour-panel .num-row input:focus { border-color: var(--brand); background: #fff; }
+    #tour-panel .num-row input.wrong-pick { background: var(--no-bg); border-color: var(--no-line); animation: shake 0.35s; }
+    #tour-panel .num-unit { font-size: 16px; font-weight: 700; color: var(--text-2); margin-right: 4px; }
+    #tour-panel .inline-control { margin-bottom: 12px; }
+    #tour-panel .control-btn { background: var(--brand); }
+    #tour-panel .inline-control.seg { display: flex; gap: 6px; }
+    #tour-panel .seg-btn {
+        flex: 1; padding: 8px 10px; font-size: 15px; font-weight: 700; background: var(--surface-2);
+        border: 1px solid var(--line); border-radius: 8px; color: #334155; cursor: pointer;
+        font-family: inherit;
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    #tour-panel .seg-btn:hover { background: #f1f5f9; }
+    #tour-panel .seg-btn.active { background: var(--text); border-color: var(--text); color: #fff; }
+    /* Controls accumulate: once a step has introduced one it stays for the rest
+       of the tour, in a tray above the bottom edge. The one being introduced
+       right now pulses until it has been used. */
+    #tour-panel .control-tray {
+        display: flex; flex-direction: column; gap: 8px;
+        padding: 14px 24px 18px; border-top: 1px solid #eef2f7; background: var(--surface);
+    }
+    #tour-panel .control-tray .inline-control { margin-bottom: 0; }
+    #tour-panel .ctrl-row { display: flex; align-items: center; gap: 10px; }
+    #tour-panel .ctrl-row > .ctrl-slot { flex: 1; }
+    #tour-panel .ctrl-name { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-4); width: 62px; flex: none; }
+    #tour-panel .ctrl-new { border-radius: 10px; animation: ctrlGlow 1.4s ease-in-out infinite; }
+    @keyframes ctrlGlow {
+        0%, 100% { box-shadow: 0 0 0 0 rgba(111, 45, 168, 0.45); }
+        50% { box-shadow: 0 0 0 7px rgba(111, 45, 168, 0); }
+    }
+    #tour-panel .slider-row { display: flex; align-items: center; gap: 10px; }
+    #tour-panel .slider-row input[type=range] { flex: 1; accent-color: var(--brand); }
+    #tour-panel .slider-val { font-size: 14px; font-weight: 800; color: var(--text-2); width: 58px; flex: none; text-align: right; white-space: nowrap; }
+    #tour-panel .canvas-hint { font-size: 12.5px; color: var(--text-4); margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<a class="home-link" href="../index.html"><span class="arr" aria-hidden="true">←</span> Home</a>
+<div id="tour-panel"></div>
+<canvas id="sim"></canvas>
+<script src="lib/engine3d.js"></script>
+<script>
+'use strict';
+
+/* ============================================================
+   Electric fields — a puzzle sequence, not a toolbox.
+
+   The learner never reads a rule before the puzzle that would let them
+   derive it. Every reveal is preceded by a commitment (a multiple choice,
+   a typed number, or a click on the diagram), and the simulation is what
+   settles it.
+
+   View discipline: the scene opens as a FLAT slice (a near-top-down camera
+   on the y = 0 plane) and only stands up into 3D for the one beat that
+   genuinely needs three dimensions — why the falloff is 1/r² and not 1/r.
+   The camera is driven by the tour, easing between poses; free orbit is
+   handed over as an affordance only after that 3D beat.
+   ============================================================ */
+
+const INK = '#1a1a2e';
+const POS = '#e63946', NEG = '#2563eb';
+const E_COL = '#ea580c';          /* the field itself */
+const F_COL = '#dc2626';          /* force on the test charge */
+const TEST = '#f97316';           /* the little test charge */
+const BRAND = '#6F2DA8';
+
+/* ---------- canvas (inlined rather than lib/ui.js: that file document.write()s
+   a KaTeX CDN tag, and these demos have to run from file:// with no network) */
+const canvas = document.getElementById('sim');
+const ctx = canvas.getContext('2d');
+let _w = 0, _h = 0;
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  _w = window.innerWidth; _h = window.innerHeight;
+  canvas.width = Math.round(_w * dpr);
+  canvas.height = Math.round(_h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resize);
+resize();
+const CW = () => _w, CH = () => _h;
+// the panel is an opaque left column below 820px it becomes a bottom sheet
+const panelW = () => (window.innerWidth > 820 ? 400 : 0);
+const panelH = () => (window.innerWidth > 820 ? 0 : Math.min(_h * 0.58, 420));
+// virtual viewport handed to eng.begin so the projection centre lands in the
+// middle of the strip the panel leaves free (same trick circuits.html uses)
+const VW = () => CW() + panelW();
+const VH = () => CH() - panelH();
+
+const eng = Engine3D(canvas, { dist: 15, yaw: 0, pitch: 1.45, focal: 1.5 });
+
+/* ---------- world state ---------- */
+const S = {
+  charges: [{ p: [0, 0, 0], q: 1 }],   // source charges
+  Q: 1,                                 // magnitude of the main source charge
+  lines: false,                         // field lines drawn?
+  vectors: false,                       // background vector grid
+  probeOn: false, r: 2,                 // the sliding test charge (radial)
+  shells: false,                        // the two nested spheres of the 1/r² beat
+  plates: false,                        // the parallel-plate scene
+  view: '2d'
+};
+const K_F = 24;   // force units: at r = 2 from a +1 source this reads 6.0 N
+
+let probes = [];   // learner-placed field samples: { p, dir, mag }
+let flights = [];  // released test charges in flight: { p, v, trail, life }
+let lineGrow = 0;  // 0→1 growth of the traced field lines
+let cachedLines = null, cacheKey = '';
+let worldEpoch = 0;   // bumped by every mutation of S.charges, so the line cache
+                      // can be keyed on a number instead of re-serialising the
+                      // charge list every frame (the plate scene has 234 of them)
+
+function invalidate() { cachedLines = null; worldEpoch++; }
+
+/* ---------- the parallel plates ----------
+   Modelled as two grids of small point charges rather than as a special-cased
+   analytic field, so that everything downstream — the tracer, the probes, the
+   released test charges — is the same code that handled the point charges, and
+   the uniformity is a RESULT rather than something asserted.
+
+   The grid extends in y as well as z: a row of charges is a rod (E ~ 1/r) and
+   would visibly strengthen near the plate, which is exactly the thing the beat
+   claims is not happening. A patch of charge is a plate, and it behaves. */
+const PLATE_X = 2.4, PLATE_HZ = 3.2, PLATE_HY = 2.4;
+const PLATE_NZ = 13, PLATE_NY = 9, PLATE_Q = 0.0227;
+function makePlates() {
+  const out = [];
+  for (let i = 0; i < PLATE_NZ; i++) {
+    const z = -PLATE_HZ + i * (2 * PLATE_HZ / (PLATE_NZ - 1));
+    for (let j = 0; j < PLATE_NY; j++) {
+      const y = -PLATE_HY + j * (2 * PLATE_HY / (PLATE_NY - 1));
+      out.push({ p: [-PLATE_X, y, z], q: PLATE_Q, plate: 1 });
+      out.push({ p: [PLATE_X, y, z], q: -PLATE_Q, plate: -1 });
+    }
+  }
+  return out;
+}
+
+/* ---------- field ---------- */
+function fieldAt(p) {
+  let E = [0, 0, 0];
+  for (const c of S.charges) {
+    const d = v3.sub(p, c.p);
+    const r = Math.max(v3.len(d), 0.25);
+    E = v3.add(E, v3.mul(d, c.q / (r * r * r)));
+  }
+  return E;
+}
+
+/* ---------- camera: the tour drives it, easing between poses ---------- */
+const POSE = {
+  flat:  { yaw: 0,    pitch: 1.45, dist: 15,   focal: 1.5,  target: [0, 0, 0] },
+  flatIn:{ yaw: 0,    pitch: 1.45, dist: 11.5, focal: 1.5,  target: [0, 0, 0] },
+  space: { yaw: 0.62, pitch: 0.34, dist: 17,   focal: 1.35, target: [0, 0, 0] }
+};
+const camT = { yaw: 0, pitch: 1.45, dist: 15, focal: 1.5, target: [0, 0, 0] };
+let camSettling = false, orbitAllowed = false;
+const wrapPi = a => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+
+function setPose(name) {
+  const p = POSE[name];
+  camT.yaw = p.yaw; camT.pitch = p.pitch; camT.dist = p.dist; camT.focal = p.focal;
+  camT.target = p.target.slice();
+  camSettling = true;
+  S.view = name === 'space' ? '3d' : '2d';
+  // a flat slice has nothing to orbit around, so drag pans it; in space, drag
+  // orbits — but only once the tour has handed orbit over (the 'space' beat).
+  // The opening trailer is 3D but orbitAllowed is still false, so it turns
+  // itself and the learner cannot grab it.
+  eng.panOnly = S.view === '2d' || !orbitAllowed;
+}
+function snapCamera() {
+  eng.cam.yaw = camT.yaw; eng.cam.pitch = camT.pitch; eng.cam.dist = camT.dist;
+  eng.cam.focal = camT.focal; eng.cam.target = camT.target.slice();
+  camSettling = false;
+}
+function stepCamera(dt) {
+  if (!camSettling) return;
+  const k = 1 - Math.exp(-dt * 3.0);
+  eng.cam.yaw += wrapPi(camT.yaw - eng.cam.yaw) * k;
+  eng.cam.pitch += (camT.pitch - eng.cam.pitch) * k;
+  eng.cam.dist += (camT.dist - eng.cam.dist) * k;
+  eng.cam.focal += (camT.focal - eng.cam.focal) * k;
+  for (let i = 0; i < 3; i++) eng.cam.target[i] += (camT.target[i] - eng.cam.target[i]) * k;
+  if (Math.abs(wrapPi(camT.yaw - eng.cam.yaw)) < 0.004
+    && Math.abs(camT.pitch - eng.cam.pitch) < 0.004
+    && Math.abs(camT.dist - eng.cam.dist) < 0.02) snapCamera();
+}
+// the tour opens on the 3D "trailer" slide, so boot straight into that pose
+setPose('space'); snapCamera();
+
+/* ---------- screen → world, on the y = 0 plane ----------
+   Engine3D only projects forwards, and three of this tour's puzzles are
+   "click the right place on the diagram", so the same camera transform is
+   inverted here. With the orbit target on the plane (target[1] = 0) every
+   point we care about has t[1] = 0, which collapses the algebra to one
+   division. Returns null when the ray misses the plane (looking edge-on). */
+function unproject(sx, sy) {
+  const cam = eng.cam;
+  const sp = Math.sin(cam.pitch), cp = Math.cos(cam.pitch);
+  if (Math.abs(sp) < 0.15) return null;
+  const f = cam.focal * Math.min(VW(), VH());
+  const a = (sx - VW() / 2) / f, b = (VH() / 2 - sy) / f;
+  const denom = 1 - b * cp / sp;
+  if (Math.abs(denom) < 1e-3) return null;
+  const depth = cam.dist / denom;
+  if (depth <= 0.1) return null;
+  const x1 = a * depth, z1 = -b * depth / sp;
+  const cy = Math.cos(cam.yaw), sy2 = Math.sin(cam.yaw);
+  return [cam.target[0] + cy * x1 + sy2 * z1, 0, cam.target[2] - sy2 * x1 + cy * z1];
+}
+function canvasPos(e) { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+
+/* ---------- field-line tracing ----------
+   Seed count is proportional to charge magnitude — that is the ONLY thing
+   that makes "more lines = stronger" true rather than decorative, and step 4
+   is built on the learner noticing it. */
+function seedDirs2D(n) {
+  const out = [];
+  for (let i = 0; i < n; i++) { const a = (i + 0.5) / n * Math.PI * 2; out.push([Math.cos(a), 0, Math.sin(a)]); }
+  return out;
+}
+function seedDirs3D(n) {
+  // Fibonacci sphere — an even fan in every direction, no clustering at poles
+  const out = [], ga = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < n; i++) {
+    const y = 1 - (i + 0.5) / n * 2, rr = Math.sqrt(Math.max(0, 1 - y * y)), th = ga * i;
+    out.push([Math.cos(th) * rr, y, Math.sin(th) * rr]);
+  }
+  return out;
+}
+function traceFrom(seed, dir) {
+  const pts = [seed.slice()];
+  let p = seed.slice();
+  for (let i = 0; i < 1600; i++) {
+    let E = fieldAt(p), el = v3.len(E);
+    if (el < 1e-5) break;
+    const h = 0.16;
+    const mid = v3.add(p, v3.mul(E, dir * h / (2 * el)));
+    E = fieldAt(mid); el = v3.len(E);
+    if (el < 1e-5) break;
+    p = v3.add(p, v3.mul(E, dir * h / el));
+    pts.push(p.slice());
+    if (v3.len(p) > 26) break;
+    const hit = S.charges.find(c => v3.len(v3.sub(p, c.p)) < 0.52);
+    if (hit) { pts.push(hit.p.slice()); break; }
+  }
+  return pts;
+}
+function traceLines() {
+  const lines = [];
+  // the plate scene is seeded by hand, evenly along the plate, because the
+  // question the beat asks is what the lines DO between the plates — the
+  // tracer answers that, the seeding only says where they start
+  if (S.plates) {
+    const n = 9;
+    for (let i = 0; i < n; i++) {
+      const z = -2.4 + i * (4.8 / (n - 1));
+      const pts = traceFrom([-PLATE_X + 0.62, 0, z], 1);
+      pts.unshift([-PLATE_X, 0, z]);
+      pts.push([PLATE_X, 0, pts[pts.length - 1][2]]);
+      lines.push({ pts, fwd: true });
+    }
+    return lines;
+  }
+  const per = q => Math.round((S.view === '3d' ? 5 : 9) * Math.abs(q));
+  const anyPos = S.charges.some(c => c.q > 0);
+  for (const c of S.charges) {
+    const dirs = S.view === '3d' ? seedDirs3D(per(c.q) + 4) : seedDirs2D(per(c.q));
+    if (c.q > 0) {
+      // a seed aimed straight at another + charge just crawls to the saddle
+      // point and stops, landing on top of the mirror ray from the other
+      // charge; the oblique seeds bow apart on their own, which is the physics
+      const others = S.charges.filter(o => o !== c && o.q > 0);
+      for (const d of dirs) {
+        if (others.some(o => v3.dot(d, v3.norm(v3.sub(o.p, c.p))) > 0.92)) continue;
+        lines.push({ pts: traceFrom(v3.add(c.p, v3.mul(d, 0.52)), 1), fwd: true });
+      }
+    } else if (!anyPos) {
+      for (const d of dirs) lines.push({ pts: traceFrom(v3.add(c.p, v3.mul(d, 0.52)), -1), fwd: false });
+    } else {
+      // the dipole's − charge collects most of its lines from the + charge's
+      // own seeds curving in, but never the exactly-axial one (by symmetry no
+      // oblique seed traces along it) — seed that one direction explicitly
+      const other = S.charges.find(o => o.q > 0);
+      const away = v3.norm(v3.sub(c.p, other.p));
+      lines.push({ pts: traceFrom(v3.add(c.p, v3.mul(away, 0.52)), -1), fwd: false });
+    }
+  }
+  return lines;
+}
+function linesNow() {
+  const key = S.view + '|' + worldEpoch;
+  if (!cachedLines || key !== cacheKey) { cachedLines = traceLines(); cacheKey = key; }
+  return cachedLines;
+}
+
+/* ---------- released test charges ---------- */
+function release(p) {
+  const E = fieldAt(p);
+  flights.push({ p: p.slice(), v: [0, 0, 0], trail: [p.slice()], life: 0 });
+  return E;
+}
+function stepFlights(dt) {
+  for (const f of flights) {
+    f.life += dt;
+    const a = v3.mul(fieldAt(f.p), 14);
+    f.v = v3.mul(v3.add(f.v, v3.mul(a, dt)), 0.996);
+    f.p = v3.add(f.p, v3.mul(f.v, dt));
+    if (f.trail.length < 400) f.trail.push(f.p.slice());
+  }
+  flights = flights.filter(f => f.life < 4.5 && v3.len(f.p) < 14
+    && !S.charges.some(c => c.q < 0 && v3.len(v3.sub(f.p, c.p)) < 0.55));
+}
+
+/* =========================================================================
+   THE TOUR
+   ========================================================================= */
+const tourPanel = document.getElementById('tour-panel');
+let tourStep = 0;
+const answered = new Set();
+/* Slides are written below as a pool with stable ids; ORDER is the sequence
+   the learner actually walks, so the running order can be re-cut without
+   shuffling blocks of text around. */
+
+/* Steps are written here as a pool with stable ids; ORDER (below the pool)
+   is the sequence the learner actually walks. Keeping the two apart means the
+   running order can be re-cut — and it has been, several times — without
+   shuffling four-hundred-line blocks of text around. */
+/* ---------- little rendered answers ----------
+   Inline SVG, 120x84, sharing the sim's own palette so a picture in the panel
+   reads as the same object as the thing on the canvas. Written as builders
+   rather than literals because the four options of a question differ by one
+   parameter each, and the whole point is that they are otherwise identical:
+   any stylistic difference between them would be a tell. */
+const PW = 120, PH = 84;
+function _svg(inner) {
+  return '<svg viewBox="0 0 ' + PW + ' ' + PH + '" xmlns="http://www.w3.org/2000/svg">' + inner + '</svg>';
+}
+function _hd(x, y, ang, col, s) {
+  s = s || 5;
+  const c = Math.cos(ang), si = Math.sin(ang);
+  const bx = x - c * s * 1.8, by = y - si * s * 1.8, px = -si * s * 0.8, py = c * s * 0.8;
+  return '<polygon points="' + x.toFixed(1) + ',' + y.toFixed(1) + ' '
+    + (bx + px).toFixed(1) + ',' + (by + py).toFixed(1) + ' '
+    + (bx - px).toFixed(1) + ',' + (by - py).toFixed(1) + '" fill="' + col + '"/>';
+}
+function _seg(x1, y1, x2, y2, col, w) {
+  return '<line x1="' + x1.toFixed(1) + '" y1="' + y1.toFixed(1) + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1)
+    + '" stroke="' + col + '" stroke-width="' + (w || 2) + '" stroke-linecap="round"/>';
+}
+/* a straight ray with the head partway along, the way the canvas draws them */
+function _ray(x1, y1, x2, y2, col, w) {
+  const ang = Math.atan2(y2 - y1, x2 - x1);
+  return _seg(x1, y1, x2, y2, col, w) + _hd(x2, y2, ang, col, 4.6);
+}
+function _path(d, col, w) {
+  return '<path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="' + (w || 2) + '" stroke-linecap="round"/>';
+}
+function _src(x, y, q, r) {
+  r = r || 11;
+  return '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="' + (q > 0 ? POS : NEG) + '" stroke="' + INK + '" stroke-width="1.4"/>'
+    + '<text x="' + x + '" y="' + (y + 0.5) + '" text-anchor="middle" dominant-baseline="central" fill="#fff"'
+    + ' font-size="' + (r * 1.5) + '" font-weight="800" font-family="system-ui">' + (q > 0 ? '+' : '−') + '</text>';
+}
+function _test(x, y) {
+  return '<circle cx="' + x + '" cy="' + y + '" r="5" fill="' + TEST + '" stroke="' + INK + '" stroke-width="1.2"/>';
+}
+/* radial fan from a point source; dir +1 out, -1 in */
+function _fan(cx, cy, n, dir, r0, r1, col) {
+  let s = '';
+  for (let i = 0; i < n; i++) {
+    const a = (i + 0.5) / n * Math.PI * 2, c = Math.cos(a), si = Math.sin(a);
+    s += dir > 0 ? _ray(cx + c * r0, cy + si * r0, cx + c * r1, cy + si * r1, col, 1.8)
+                 : _ray(cx + c * r1, cy + si * r1, cx + c * r0, cy + si * r0, col, 1.8);
+  }
+  return s;
+}
+
+/* Q1 / Q3 — what the released test charge does beside a lone source. The four
+   pictures differ only in the motion arrow, so nothing but the prediction is
+   on offer. "Stays put" is drawn as the absence of an arrow, which is honest:
+   that IS what it would look like. */
+function picRelease(kind, q) {
+  const base = _src(38, 42, q, 13) + _test(80, 42);
+  if (kind === 'in')   return _svg(base + _ray(74, 42, 57, 42, F_COL, 2.6));
+  if (kind === 'out')  return _svg(base + _ray(87, 42, 108, 42, F_COL, 2.6));
+  if (kind === 'orbit') return _svg(base
+    + _path('M 80 42 A 42 42 0 0 1 38 84', F_COL, 2.2)
+    + _hd(38, 84, Math.PI, F_COL, 4.6));
+  return _svg(base + '<text x="80" y="60" text-anchor="middle" fill="#94a3b8" font-size="13" font-family="system-ui">0</text>');
+}
+
+/* Q — tripling the source charge */
+function picDensity(kind) {
+  const c = _src(60, 42, 1, 11);
+  if (kind === 'in')     return _svg(c + _fan(60, 42, 9, -1, 14, 38, E_COL));
+  if (kind === 'more')   return _svg(c + _fan(60, 42, 24, 1, 14, 38, E_COL));
+  if (kind === 'same')   return _svg(c + _fan(60, 42, 9, 1, 14, 38, E_COL));
+  // same count, but bent
+  let s = '';
+  for (let i = 0; i < 9; i++) {
+    const a = (i + 0.5) / 9 * Math.PI * 2;
+    const x0 = 60 + Math.cos(a) * 14, y0 = 42 + Math.sin(a) * 14;
+    const x1 = 60 + Math.cos(a + 0.7) * 36, y1 = 42 + Math.sin(a + 0.7) * 36;
+    const mx = 60 + Math.cos(a + 0.2) * 26, my = 42 + Math.sin(a + 0.2) * 26;
+    s += _path('M ' + x0 + ' ' + y0 + ' Q ' + mx + ' ' + my + ' ' + x1 + ' ' + y1, E_COL, 1.8)
+      + _hd(x1, y1, a + 1.1, E_COL, 4.4);
+  }
+  return _svg(c + s);
+}
+
+/* Q — what the + charge's lines do once a − is dropped nearby */
+function picDipole(kind) {
+  const base = _src(28, 42, 1, 10) + _src(92, 42, -1, 10);
+  let s = '';
+  if (kind === 'land') {
+    for (const b of [-30, -15, 0, 15, 30]) {
+      s += _path('M 38 42 Q 60 ' + (42 + b * 1.9) + ' 82 42', E_COL, 1.8)
+        + _hd(78, 42 + b * 0.28, Math.atan2(-b * 0.55, 22), E_COL, 4.2);
+    }
+  } else if (kind === 'through') {
+    for (const b of [-16, 0, 16]) {
+      s += _ray(38, 42 + b, 116, 42 + b, E_COL, 1.8);
+      s += _seg(20, 42 + b, 4, 42 + b, E_COL, 1.8);
+    }
+  } else if (kind === 'stop') {
+    for (const b of [-16, 0, 16]) s += _ray(38, 42 + b, 58, 42 + b, E_COL, 1.8);
+  } else { // rings
+    for (const r of [16, 26, 36]) {
+      s += '<ellipse cx="60" cy="42" rx="' + (r + 16) + '" ry="' + r + '" fill="none" stroke="' + E_COL + '" stroke-width="1.8"/>';
+      s += _hd(60, 42 - r, 0, E_COL, 4.2);
+    }
+  }
+  return _svg(base + s);
+}
+
+/* Q — the field between two oppositely charged plates. Plates drawn edge-on as
+   flat bars, exactly as the 2D slice renders them, so the picture and the
+   canvas are the same object. */
+function picPlates(kind) {
+  const plate = (x, q) => '<rect x="' + (x - 3) + '" y="10" width="6" height="64" rx="2" fill="' + (q > 0 ? POS : NEG) + '"/>'
+    + '<text x="' + x + '" y="6" text-anchor="middle" fill="' + (q > 0 ? POS : NEG)
+    + '" font-size="11" font-weight="800" font-family="system-ui">' + (q > 0 ? '+' : '−') + '</text>';
+  const base = plate(16, 1) + plate(104, -1);
+  let s = '';
+  if (kind === 'uniform') {
+    for (const y of [18, 30, 42, 54, 66]) s += _ray(21, y, 99, y, E_COL, 1.8);
+  } else if (kind === 'radial') {
+    for (let i = 0; i < 7; i++) {
+      const a = (i - 3) * 0.42;
+      s += _ray(21, 42, 21 + Math.cos(a) * 78, 42 + Math.sin(a) * 78, E_COL, 1.8);
+    }
+  } else if (kind === 'bunched') {
+    for (const y of [20, 38, 42, 46, 64]) s += _ray(21, y, 99, y, E_COL, 1.8);
+  } else { // bowed
+    for (const y of [18, 30, 42, 54, 66]) {
+      const bow = (42 - y) * 0.55;
+      s += _path('M 21 ' + y + ' Q 60 ' + (y - bow) + ' 99 ' + y, E_COL, 1.8) + _hd(99, y, 0.0, E_COL, 4.2);
+    }
+  }
+  return _svg(base + s);
+}
+
+/* =========================================================================
+   THE SLIDES
+
+   House style, dictated by Hamish and applied to every beat below:
+
+   - ONE idea per slide, in short sentences. No stacked text boxes, no
+     paragraph explaining what a prediction is.
+   - A question slide shows nothing but the question. Its options are a
+     column of pictures, each with a caption.
+   - A wrong option turns red and stays dead. You cannot move on until you
+     have found the right one; the red option tells you what it assumed.
+   - The right option turns green and the slide advances by itself. The
+     explanation is then a SLIDE OF ITS OWN, not a green box bolted under
+     the question you just answered.
+   ========================================================================= */
+/* Slides can be reached backwards as well as forwards, so any slide that needs
+   a scene its PREDECESSOR built has to be able to build it itself. */
+function ensurePlates() {
+  if (S.plates) return;
+  resetWorld(makePlates());
+  S.plates = true; S.lines = true; lineGrow = 1;
+}
+function ensureLeash() {
+  if (S.probeOn && S.charges.length === 1) return;
+  S.Q = 1; resetWorld([{ p: [0, 0, 0], q: 1 }], true);
+  S.lines = true; lineGrow = 1; S.probeOn = true; S.r = 2; setPose('flatIn');
+}
+function ensureShells() {
+  if (S.shells) return;
+  S.Q = 1; resetWorld([{ p: [0, 0, 0], q: 1 }], true);
+  S.lines = true; lineGrow = 1; S.shells = true; orbitAllowed = true; setPose('space');
+}
+
+const STEPS = [
+  /* ---------- cold open: the finished picture, orbiting by itself ----------
+     A trailer, not a lesson. The learner does nothing and orbit stays locked
+     out (orbitAllowed is still false, so setPose leaves eng.panOnly on); the
+     turntable in frame() drives camT. The very next slide cuts back to the
+     flat page the tour is actually built on. */
+  {
+    id: 'trailer',
+    title: 'This is where we are going.',
+    body: 'Four charges, and the field they make in the space around them.',
+    onEnter() {
+      S.Q = 1;
+      resetWorld([
+        { p: [-2.6, 0, -1.6], q:  1 }, { p: [ 2.6, 0, -1.6], q: -1 },
+        { p: [-2.6, 0,  1.6], q: -1 }, { p: [ 2.6, 0,  1.6], q:  1 }
+      ]);
+      S.lines = true; lineGrow = 1;
+      setPose('space');
+      camT.dist = 23;   // four charges are wider than one — pull back to hold them all
+    }
+  },
+  /* ---------- a single positive source ---------- */
+  {
+    id: 'pos-intro',
+    title: 'Here we have a charged particle.',
+    body: '',
+    question: {
+      prompt: 'What is its charge?',
+      options: [
+        { caption: 'Positive' },
+        { caption: 'Negative', feedback: 'It is drawn with a + on it — that is positive.' }
+      ],
+      correct: 0
+    },
+    onEnter() { S.Q = 1; resetWorld([]); setPose('flat'); dropSourceCharge([0, 0, 0], 1); }
+  },
+  {
+    id: 'pos-q',
+    title: 'What would happen if we placed a tiny <b style="color:#e63946">positive</b> test charge next to it?',
+    body: '',
+    question: {
+      prompt: '',
+      options: [
+        { pic: picRelease('in', 1), caption: 'Pulled straight in',
+          feedback: 'Two <b>positive</b> charges push each other apart. They do not attract.' },
+        { pic: picRelease('out', 1), caption: 'Pushed straight out' },
+        { pic: picRelease('orbit', 1), caption: 'Curves into an orbit',
+          feedback: 'Nothing here pushes sideways, so nothing bends the path.' },
+        { pic: picRelease('none', 1), caption: 'Nothing — it stays put',
+          feedback: 'Something is already there before the test charge arrives.' }
+      ],
+      correct: 1
+    },
+    onEnter() { S.Q = 1; resetWorld([{ p: [0, 0, 0], q: 1 }]); setPose('flat'); setHeld([3.2, 0, 0]); },
+    onCorrect() { held = null; heldTarget = null; release([3.2, 0, 0]); }
+  },
+  {
+    id: 'pos-x',
+    title: 'Pushed away.',
+    body: 'A positive charge repels another positive charge.',
+    onEnter() { if (!(S.charges.length === 1 && S.charges[0].q > 0)) { resetWorld([{ p: [0, 0, 0], q: 1 }]); release([3.2, 0, 0]); } setPose('flat'); }
+  },
+
+  /* ---------- build the map by hand ---------- */
+  {
+    id: 'map',
+    title: 'Drop some more test charges.',
+    body: 'Click anywhere on the plane.',
+    clickMode: 'probe',
+    action: { hint: 'Drop test charges — near, far, all sides.', need: 4, done: () => probes.length >= 4 },
+    onEnter() { S.Q = 1; if (!(S.charges.length === 1 && S.charges[0].q > 0)) resetWorld([{ p: [0, 0, 0], q: 1 }]); setPose('flat'); }
+  },
+  {
+    id: 'map-x',
+    title: 'Each arrow shows the force pushing on the test charge at that point.',
+    body: '',
+    clickMode: 'probe'
+  },
+
+  /* ---------- flip the source, keep the test charge ---------- */
+  {
+    id: 'neg-q',
+    title: 'Now we place the test charge next to a negative charge.',
+    body: '',
+    question: {
+      prompt: 'What does it do this time?',
+      options: [
+        { pic: picRelease('out', -1), caption: 'Pushed straight out',
+          feedback: 'That was the answer for a <i>positive</i> source. The sign has changed.' },
+        { pic: picRelease('in', -1), caption: 'Pulled straight in' },
+        { pic: picRelease('none', -1), caption: 'Nothing — it stays put',
+          feedback: 'Opposite charges act on each other very strongly.' },
+        { pic: picRelease('orbit', -1), caption: 'Curves into an orbit',
+          feedback: 'The pull is dead along the line joining them. Nothing sideways.' }
+      ],
+      correct: 1
+    },
+    onEnter() { S.Q = 1; if (!(S.charges.length === 1 && S.charges[0].q < 0)) resetWorld([{ p: [0, 0, 0], q: -1 }]); setPose('flat'); setHeld([3.2, 0, 0]); },
+    onCorrect() { held = null; heldTarget = null; release([3.2, 0, 0]); }
+  },
+  {
+    id: 'neg-x',
+    title: 'Pulled in.',
+    body: 'Opposite charges attract.',
+    onEnter() { if (!(S.charges.length === 1 && S.charges[0].q < 0)) resetWorld([{ p: [0, 0, 0], q: -1 }]); setPose('flat'); }
+  },
+  {
+    id: 'neg-map',
+    title: 'Map this one too.',
+    body: 'Click on the plane to drop some more test charges.',
+    clickMode: 'probe',
+    action: { hint: 'Click the plane.', need: 4, done: () => probes.length >= 4 },
+    onEnter() { if (!(S.charges.length === 1 && S.charges[0].q < 0)) resetWorld([{ p: [0, 0, 0], q: -1 }]); setPose('flat'); }
+  },
+  {
+    id: 'neg-map-x',
+    title: 'Every arrow has turned round.',
+    body: 'Positive test charges are <i>attracted</i> to the negative charge.',
+    clickMode: 'probe'
+  },
+
+  /* ---------- only now: what do the arrows mean? ---------- */
+  {
+    id: 'meaning-q',
+    title: 'Based on these two experiments, what does an arrow mean?',
+    body: '',
+    question: {
+      prompt: 'An arrow at a point tells you…',
+      options: [
+        { caption: 'The force felt by a <b>positive</b> charge there' },
+        { caption: 'The force felt by a <b>negative</b> charge there',
+          feedback: 'A negative charge feels the opposite push. The convention has to name one sign, and it names positive.' },
+        { caption: 'The direction a <b>positive</b> charge moves',
+          feedback: 'The arrow is the push at that instant, not the path a charge ends up tracing. Force and direction of travel are not the same thing.' },
+        { caption: 'The direction a <b>negative</b> charge moves',
+          feedback: 'Two problems: a negative charge would feel the opposite push, and even then the arrow is the push at that instant, not the path it traces.' }
+      ],
+      correct: 0
+    }
+  },
+  {
+    id: 'ring-near',
+    title: 'Drop test charges around a circle.',
+    body: '',
+    action: { hint: 'Watch them land.', done: () => S.ringStage >= 1 },
+    onEnter() {
+      if (S.charges.length !== 1) resetWorld([{ p: [0, 0, 0], q: -1 }]);
+      setPose('flat');
+      autoRing(2.2, 8, () => { S.ringStage = 1; renderTourPanel(); });
+    }
+  },
+  {
+    id: 'ring-far',
+    title: 'Now a further ring.',
+    body: '',
+    action: { hint: 'Watch them land.', done: () => S.ringStage >= 2 },
+    onEnter() {
+      autoRing(4.4, 10, () => { S.ringStage = 2; renderTourPanel(); });
+    }
+  },
+  {
+    id: 'meaning-x',
+    title: 'Join the arrows up.',
+    body: 'Tip to tail, they become <b>field lines</b>. Out of +. Into −.',
+    onEnter() {
+      if (S.charges.length !== 1) resetWorld([{ p: [0, 0, 0], q: -1 }]);
+      S.lines = true; lineGrow = 0; setPose('flat');
+    }
+  },
+
+  /* ---------- the dipole ---------- */
+  {
+    id: 'dipole-place',
+    title: 'Add an opposite.',
+    body: 'Click to drop a <b style="color:#2563eb">negative</b> charge near the positive one.',
+    clickMode: 'placeNeg',
+    action: { hint: 'Leave it a couple of units of room.', done: () => S.charges.length >= 2 },
+    onEnter() {
+      S.Q = 1; resetWorld([{ p: [-1.8, 0, 0], q: 1 }]); setPose('flat');
+      S.lines = true; lineGrow = 0; hoverNeg = null; droppingNeg = null;
+    }
+  },
+  {
+    id: 'dipole-q',
+    title: 'Two charges, opposite signs.',
+    body: 'The lines leave the + charge as before.',
+    question: {
+      prompt: 'Where do they go now?',
+      options: [
+        { pic: picDipole('through'), caption: 'Straight past, ignoring the −',
+          feedback: 'Near the − charge they get pulled in. Only the far-off ones come close to this.' },
+        { pic: picDipole('land'), caption: 'They curve round and land on the −' },
+        { pic: picDipole('stop'), caption: 'They stop dead in the middle',
+          feedback: 'A line can only stop where the field is zero, and it is not zero on the way across.' },
+        { pic: picDipole('rings'), caption: 'They close into rings',
+          feedback: 'Rings would mean going round forever. Each line has a start and an end.' }
+      ],
+      correct: 1
+    },
+    onEnter() { if (S.charges.length < 2) resetWorld([{ p: [-1.8, 0, 0], q: 1 }, { p: [1.8, 0, 0], q: -1 }]); S.lines = false; lineGrow = 0; setPose('flat'); },
+    onCorrect() { S.lines = true; lineGrow = 0; }
+  },
+  {
+    id: 'dipole-x',
+    title: 'Lines leave +. Lines land on −.',
+    body: 'That is what "opposite charges attract" looks like as a picture.',
+    onEnter() { S.lines = true; setPose('flat'); }
+  },
+
+  /* ---------- density is strength ---------- */
+  {
+    id: 'density-intro',
+    title: 'Back to one charge.',
+    body: 'The lines give you a direction everywhere. But where is the <i>strength</i>?',
+    onEnter() { S.Q = 1; resetWorld([{ p: [0, 0, 0], q: 1 }], true); S.lines = true; lineGrow = 1; setPose('flat'); }
+  },
+  {
+    id: 'density-q',
+    title: 'Turn it up.',
+    body: 'We are about to triple the source charge, from +1 to +3.',
+    question: {
+      prompt: 'What happens to the picture?',
+      options: [
+        { pic: picDensity('in'), caption: 'The lines turn inward',
+          feedback: 'Direction is set by the <i>sign</i>, not the size. It is still positive.' },
+        { pic: picDensity('more'), caption: 'Three times as many lines' },
+        { pic: picDensity('bent'), caption: 'The lines bend',
+          feedback: 'One charge on its own still pushes straight out. Nothing is there to bend them.' },
+        { pic: picDensity('same'), caption: 'No change at all',
+          feedback: 'Something does change — and it is countable.' }
+      ],
+      correct: 1
+    },
+    onCorrect() { S.Q = 3; if (S.charges[0]) S.charges[0].q = 3; invalidate(); }
+  },
+  {
+    id: 'density-x',
+    title: 'Three times the charge, three times the lines.',
+    body: 'How crowded the lines are <b>is</b> the strength of the field. That is why we draw lines and not a fog.',
+    control: { type: 'Q' }
+  },
+
+  /* ---------- like charges and the null point ---------- */
+  {
+    id: 'like-intro',
+    title: 'Two charges, same sign.',
+    body: 'Both <b style="color:#e63946">positive</b>. Each shoves the other\'s lines aside.',
+    onEnter() { S.Q = 1; resetWorld([{ p: [-2, 0, 0], q: 1 }, { p: [2, 0, 0], q: 1 }], true); S.lines = true; lineGrow = 0; setPose('flat'); }
+  },
+  {
+    id: 'like-pick',
+    title: 'One spot feels nothing.',
+    body: '',
+    pick: { prompt: 'Click the point where a test charge would sit perfectly still.' },
+    onEnter() { if (S.charges.length < 2 || S.charges[1].q < 0) resetWorld([{ p: [-2, 0, 0], q: 1 }, { p: [2, 0, 0], q: 1 }], true); S.lines = true; setPose('flat'); }
+  },
+  {
+    id: 'like-x',
+    title: 'The neutral point.',
+    body: 'Dead between two equal like charges, the two pushes cancel. Everywhere else, one of them wins.',
+    onEnter() { correctGlow = 1; setPose('flat'); }
+  },
+
+  /* ---------- lines never cross ---------- */
+  {
+    id: 'cross-q',
+    title: 'Could two lines ever cross?',
+    body: 'You have seen them squeezed, bent and pushed apart. Never crossed.',
+    question: {
+      prompt: 'Is that a drawing convention, or is it forced?',
+      options: [
+        { caption: 'They can cross, if the charges are close enough',
+          feedback: 'Closeness is not the issue. Ask what a single point could mean.' },
+        { caption: 'They cannot: a crossing point would need two force directions at once' },
+        { caption: 'They cannot: the lines are solid and collide',
+          feedback: 'Lines are bookkeeping, not objects. The real reason is about direction.' },
+        { caption: 'They can cross, but only at a neutral point',
+          feedback: 'At a neutral point there is no direction at all — which is why lines end or veer there.' }
+      ],
+      correct: 1
+    }
+  },
+  {
+    id: 'cross-x',
+    title: 'One point, one direction.',
+    body: 'Add up the pushes and you get a single resultant. So at most one line. Crossings are impossible, not forbidden.'
+  },
+
+  /* ---------- the uniform field ---------- */
+  {
+    id: 'plates-intro',
+    title: 'Two plates, facing each other.',
+    body: 'One charged <b style="color:#e63946">+</b> all over, the other <b style="color:#2563eb">−</b>. This is a slice, so each sheet shows up edge-on.',
+    onEnter() { resetWorld(makePlates()); S.plates = true; S.lines = false; lineGrow = 0; setPose('flatIn'); }
+  },
+  {
+    id: 'plates-q',
+    title: 'The gap between them.',
+    body: 'No point charge this time. The charge is smeared along each plate.',
+    question: {
+      prompt: 'Predict the field lines in the gap.',
+      options: [
+        { pic: picPlates('radial'), caption: 'Fanning out from the plate',
+          feedback: 'That is the picture for a <i>point</i> charge. There is no centre here to fan out from.' },
+        { pic: picPlates('uniform'), caption: 'Straight across, evenly spaced' },
+        { pic: picPlates('bunched'), caption: 'Bunched up in the middle',
+          feedback: 'Nothing distinguishes the middle. Slide sideways and every plate looks the same as before.' },
+        { pic: picPlates('bowed'), caption: 'Bowing outward',
+          feedback: 'Bending needs a sideways pull. The charge above a point pulls exactly as hard as the charge below.' }
+      ],
+      correct: 1
+    },
+    onEnter() { if (!S.plates) { resetWorld(makePlates()); S.plates = true; } S.lines = false; lineGrow = 0; setPose('flatIn'); },
+    onCorrect() { S.lines = true; lineGrow = 0; }
+  },
+  {
+    id: 'plates-probe',
+    title: 'Check it.',
+    body: 'Drop test charges in the gap. Near a plate, dead centre, off to one side.',
+    clickMode: 'probe',
+    action: { hint: 'Click in the gap.', need: 4, done: () => probes.length >= 4 },
+    onEnter() { ensurePlates(); S.lines = true; setPose('flatIn'); }
+  },
+  {
+    id: 'plates-x',
+    title: 'Same arrow everywhere.',
+    body: 'Evenly spaced lines mean equally crowded, and crowding is strength. A <b>uniform field</b> — the force does not depend on where in the gap you are.',
+    clickMode: 'probe',
+    onEnter() { ensurePlates(); S.lines = true; lineGrow = 1; setPose('flatIn'); }
+  },
+  {
+    id: 'plates-fringe',
+    title: 'Except at the edges.',
+    body: 'Near the ends the lines bulge outwards. Real plates stop somewhere, and that fringe is the price.',
+    onEnter() { ensurePlates(); S.lines = true; lineGrow = 1; setPose('flat'); }
+  },
+
+  /* ---------- the falloff ---------- */
+  {
+    id: 'falloff-intro',
+    title: 'How fast does it fade?',
+    body: 'One <b>+1</b> charge. The test charge is on a leash at distance <b>r</b>. At <b>r = 2</b> the force reads <b>6.0 N</b>.',
+    onEnter() { S.Q = 1; resetWorld([{ p: [0, 0, 0], q: 1 }], true); S.lines = true; lineGrow = 1; S.probeOn = true; S.r = 2; setPose('flatIn'); }
+  },
+  {
+    id: 'falloff-q',
+    title: 'Predict it first.',
+    body: 'You are about to slide the test charge out to twice the distance.',
+    numeric: {
+      prompt: 'What will the force read at r = 4?',
+      unit: 'N', answer: 1.5, tolerance: 0.2,
+      wrongHint: 'Not that. Twice as far is not half as strong — the lines spread apart in more than one direction at once.'
+    },
+    onEnter() { ensureLeash(); }
+  },
+  {
+    id: 'falloff-do',
+    title: 'Now check it.',
+    body: 'Slide the test charge out to r = 4.',
+    control: { type: 'r' },
+    action: { hint: 'Drag the distance slider to 4.', done: () => S.r >= 3.95 },
+    onEnter() { ensureLeash(); }
+  },
+  {
+    id: 'falloff-x',
+    title: 'Twice as far. A quarter of the force.',
+    body: 'Three times as far would be a ninth. So E &prop; 1/r². But why <i>squared</i>?',
+    control: { type: 'r' },
+    onEnter() { ensureLeash(); S.r = Math.max(S.r, 4); }
+  },
+
+  /* ---------- the one beat that earns 3D ---------- */
+  {
+    id: 'space-intro',
+    title: 'Stand it up.',
+    body: 'The flat slice was lying to you by one dimension. In real space the lines fan out over a whole <b>sphere</b>.',
+    onEnter() { S.Q = 1; resetWorld([{ p: [0, 0, 0], q: 1 }], true); S.lines = true; lineGrow = 1; S.shells = true; orbitAllowed = true; setPose('space'); },
+    hint: 'Drag to orbit &middot; scroll to zoom'
+  },
+  {
+    id: 'space-q',
+    title: 'Two spheres: r = 2 and r = 4.',
+    body: 'The same fixed number of lines has to cover each of them.',
+    numeric: {
+      prompt: 'The outer sphere has how many times the area of the inner one?',
+      unit: '×', answer: 4, tolerance: 0.01,
+      wrongHint: 'Not 2. Doubling the radius doubles the width <i>and</i> the height of every patch. Area goes as r².'
+    },
+    onEnter() { ensureShells(); }
+  },
+  {
+    id: 'space-x',
+    title: 'Four times the area. Four times less crowded.',
+    body: 'And crowding is strength. The square in the inverse-square law is just the fact that space is three-dimensional.',
+    onEnter() { ensureShells(); }
+  },
+
+  /* ---------- free play ---------- */
+  {
+    id: 'free',
+    title: 'Yours now.',
+    body: 'Flip signs, change the source, stand it up, drop test charges anywhere.',
+    control: { type: 'free' },
+    clickMode: 'probe',
+    onEnter() { S.lines = true; lineGrow = 1; S.probeOn = false; orbitAllowed = true; setPose(S.view === '3d' ? 'space' : 'flat'); },
+    hint: 'Four things you worked out, none of them told to you first: the field points the way a <b>positive</b> charge is pushed; crowding is strength; crowding falls as 1/r² because space is 3D; lines run + &rarr; − and never cross.'
+  }
+];
+
+/* The running order. Experience first, name second: the learner meets a +
+   source, then a − source with the SAME test charge, and only then is asked
+   what the arrows they collected actually mean. 3D is held to the end, because
+   exactly one idea needs it. */
+const ORDER = [
+  'trailer',
+  'pos-intro', 'pos-q', 'pos-x',
+  'map', 'map-x',
+  'neg-q', 'neg-x', 'neg-map', 'neg-map-x',
+  'meaning-q', 'meaning-x',
+  'dipole-place', 'dipole-q', 'dipole-x',
+  'density-intro', 'density-q', 'density-x',
+  'like-intro', 'like-pick', 'like-x',
+  'cross-q', 'cross-x',
+  'plates-intro', 'plates-q', 'plates-probe', 'plates-x', 'plates-fringe',
+  'falloff-intro', 'falloff-q', 'falloff-do', 'falloff-x',
+  'space-intro', 'space-q', 'space-x',
+  'free'
+];
+const tourSteps = ORDER.map(id => {
+  const s = STEPS.find(x => x.id === id);
+  if (!s) throw new Error('unknown step id: ' + id);
+  return s;
+});
+
+let held = null;   // the hypothetical test charge, pulsing until they commit
+let heldTarget = null, heldDropY = 0;   // drop-in animation state for `held`
+function setHeld(p) {
+  heldTarget = p.slice();
+  heldDropY = 3.5;
+  held = [p[0], p[1] + heldDropY, p[2]];
+}
+
+// Stages an unattended ring of test-charge drops, one at a time on a timer,
+// so the arrows visibly land rather than appearing all at once. Skips a spot
+// that already has a probe close by, so re-entering the slide (Prev/Next)
+// doesn't stack duplicates.
+function autoRing(radius, n, onDone) {
+  const dirs = seedDirs2D(n);
+  const stepAt = tourStep;
+  dirs.forEach((d, i) => {
+    setTimeout(() => {
+      if (tourStep !== stepAt) return;   // learner has moved on — stop dropping
+      const w = v3.mul(d, radius);
+      if (S.charges.some(c => v3.len(v3.sub(w, c.p)) < 0.9)) return;
+      if (probes.some(pr => v3.len(v3.sub(pr.p, w)) < 0.3)) return;
+      const E = fieldAt(w);
+      probes.push({ p: w, dir: v3.norm(E), mag: v3.len(E) });
+      invalidate();
+      if (i === n - 1 && onDone) onDone();
+    }, i * 180);
+  });
+}
+
+let droppingSrc = null;   // { x, y, z, q } — a source charge falling into place on entry
+function dropSourceCharge(p, q) { droppingSrc = { x: p[0], y: 3.5, z: p[2], q }; }
+
+function resetWorld(chs, keepLines) {
+  S.charges = chs.map(c => ({ p: c.p.slice(), q: c.q, plate: c.plate || 0 }));
+  probes = []; flights = []; held = null; heldTarget = null; hoverNeg = null; droppingNeg = null; droppingSrc = null; S.ringStage = 0;
+  S.probeOn = false; S.shells = false; S.vectors = false; S.plates = false;
+  correctGlow = 0;
+  if (!keepLines) { S.lines = false; lineGrow = 0; }
+  invalidate();
+}
+
+const N_STEPS = tourSteps.length;
+tourSteps.forEach((s, i) => { s.label = 'Step ' + (i + 1) + ' of ' + N_STEPS; });
+
+/* ---------- gating ----------
+   A slide is blocked by exactly one thing at a time: an unanswered question,
+   or an unfinished action. Never both, and never a "Reveal" button — the
+   explanation is the next slide. */
+function isAnswered() { return answered.has(tourStep); }
+function blocked() {
+  const s = tourSteps[tourStep];
+  if ((s.question || s.numeric || s.pick) && !isAnswered()) return 'q';
+  if (s.action && !s.action.done()) return 'a';
+  return null;
+}
+
+function renderQuestion(q, settled) {
+  return '<div class="question" id="stepQuestion">'
+    + '<p class="q-prompt">' + q.prompt + '</p>'
+    + '<div class="q-list' + (settled ? ' settled' : '') + '" id="qList">'
+    + q.options.map((o, i) =>
+        '<button class="q-opt' + (settled && i === q.correct ? ' right' : '') + '" id="opt' + i + '"'
+        + ' onclick="tourChoice(' + i + ')">'
+        + (o.pic ? '<span class="q-pic">' + o.pic + '</span>' : '')
+        + '<span class="q-cap">' + o.caption + '</span></button>').join('')
+    + '</div><div class="q-feedback" id="qFeedback"></div></div>';
+}
+function renderNumeric(q, settled) {
+  if (settled) return '<div class="question"><p class="q-prompt">' + q.prompt + '</p>'
+    + '<div class="verdict hit">' + q.answer + ' ' + (q.unit || '') + '</div></div>';
+  return '<div class="question" id="stepQuestion">'
+    + '<p class="q-prompt">' + q.prompt + '</p>'
+    + '<div class="num-row">'
+    + '<input id="numAnswer" type="text" inputmode="decimal" autocomplete="off" placeholder="?"'
+    + ' onkeydown="if (event.key === \'Enter\') tourCheckNumeric()">'
+    + (q.unit ? '<span class="num-unit">' + q.unit + '</span>' : '')
+    + '<button class="nav-btn control-btn" onclick="tourCheckNumeric()">Check</button></div>'
+    + '<div class="q-feedback" id="qFeedback"></div></div>';
+}
+function renderPick(p) {
+  return '<div class="question" id="stepQuestion">'
+    + '<p class="q-prompt">' + p.prompt + '</p>'
+    + '<p class="pick-hint">Click the spot on the diagram</p>'
+    + '<div class="q-feedback" id="qFeedback"></div></div>';
+}
+
+/* Controls accumulate; the tray is rebuilt from every step up to this one, so
+   stepping backwards puts them away again instead of leaving orphans. */
+const CTRL_NAME = { Q: 'Source', r: 'Distance', sign2: 'Charge 2', view: 'View', vectors: 'Grid' };
+function unlockedControls() {
+  const seen = [];
+  for (let i = 0; i <= tourStep; i++) {
+    const c = tourSteps[i].control;
+    if (!c) continue;
+    const types = c.type === 'free' ? ['Q', 'sign2', 'view', 'vectors'] : [c.type];
+    for (const t of types) if (!seen.includes(t)) seen.push(t);
+  }
+  // the leash slider only means anything while the probe is on the leash
+  return seen.filter(t => t !== 'r' || S.probeOn)
+             .filter(t => t !== 'sign2' || S.charges.length > 1)
+             // "source charge" means nothing in the plate scene, and the
+             // buttons would rewrite one cell of the plate grid if pressed
+             .filter(t => t !== 'Q' || !S.plates);
+}
+function seg(opts, active, call) {
+  return '<div class="inline-control seg">' + opts.map(o =>
+    '<button class="seg-btn' + (o[0] === active ? ' active' : '') + '" onclick="' + call + '(\'' + o[0] + '\')">' + o[1] + '</button>').join('') + '</div>';
+}
+function renderControl(t) {
+  if (t === 'Q') return seg([['1', '+1'], ['2', '+2'], ['3', '+3']], String(S.Q), 'tourSetQ');
+  if (t === 'sign2') return seg([['1', '+'], ['-1', '−']], String(S.charges.length > 1 ? S.charges[1].q : -1), 'tourSetSign2');
+  if (t === 'view') return seg([['2d', 'Flat'], ['3d', 'Space']], S.view, 'tourSetView');
+  if (t === 'vectors') return seg([['0', 'Lines'], ['1', 'Lines + arrows']], S.vectors ? '1' : '0', 'tourSetVectors');
+  if (t === 'r') return '<div class="inline-control slider-row">'
+    + '<input type="range" min="1.4" max="5" step="0.1" value="' + S.r + '" oninput="tourSetR(this.value)">'
+    + '<span class="slider-val" id="rVal">r = ' + S.r.toFixed(1) + '</span></div>';
+  return '';
+}
+function renderTray() {
+  const types = unlockedControls();
+  if (!types.length) return '';
+  const s = tourSteps[tourStep];
+  const isNew = t => !!(s.control && s.control.type === t && blocked() === 'a');
+  return '<div class="control-tray">' + types.map(t =>
+    '<div class="ctrl-row">' + (CTRL_NAME[t] ? '<span class="ctrl-name">' + CTRL_NAME[t] + '</span>' : '')
+    + '<div class="ctrl-slot' + (isNew(t) ? ' ctrl-new' : '') + '">' + renderControl(t) + '</div></div>').join('') + '</div>';
+}
+
+function renderTourPanel() {
+  const s = tourSteps[tourStep];
+  const b = blocked();
+  const settled = isAnswered();
+
+  let html = '<h2>' + s.title + '</h2>' + (s.body ? '<p>' + s.body + '</p>' : '');
+  if (s.question) html += renderQuestion(s.question, settled);
+  else if (s.numeric) html += renderNumeric(s.numeric, settled);
+  else if (s.pick && !settled) html += renderPick(s.pick);
+  if (b === 'a') html += '<p class="pick-hint">' + actionHint(s) + '</p>';
+  if (s.hint) html += '<p class="canvas-hint">' + s.hint + '</p>';
+
+  const last = tourStep === N_STEPS - 1;
+  if (!b && !last) html += '<button class="nav-btn continue-btn" onclick="tourNext()">Continue</button>';
+
+  tourPanel.innerHTML =
+    '<div class="panel-head">'
+    + '<div class="back-row"><span class="back-link">Electric fields</span></div>'
+    + '<div class="head-row">'
+    + '<button class="foot-btn" onclick="tourNav(-1)" ' + (tourStep === 0 ? 'disabled' : '') + '>‹ Prev</button>'
+    + '<div class="step-label">' + s.label + '</div>'
+    + '<button class="foot-btn" onclick="tourNav(1)" ' + ((b || last) ? 'disabled' : '') + '>Next ›</button>'
+    + '</div>'
+    + '<div class="progress"><span style="width:' + ((tourStep + 1) / N_STEPS * 100).toFixed(1) + '%"></span></div>'
+    + '</div>'
+    + '<div class="panel-scroll">' + html + '</div>'
+    + renderTray();
+}
+// a drop-N action counts down out loud, so "keep clicking" has a visible end
+function actionHint(s) {
+  const a = s.action;
+  if (!a.need) return a.hint;
+  const left = Math.max(0, a.need - probes.length);
+  return a.hint + ' (' + left + ' to go)';
+}
+
+function enterStep(i) {
+  tourStep = Math.max(0, Math.min(N_STEPS - 1, i));
+  pickFeedback = null;
+  const s = tourSteps[tourStep];
+  if (s.onEnter) s.onEnter();
+  renderTourPanel();
+}
+function advance() { if (tourStep < N_STEPS - 1) enterStep(tourStep + 1); }
+
+window.tourNext = function () { advance(); };
+window.tourNav = function (d) { enterStep(tourStep + d); };
+
+/* A wrong pick goes red and stays red, and says what it assumed. The only way
+   on is the right answer — at which point the slide advances by itself, into
+   the slide that explains why. */
+window.tourChoice = function (i) {
+  const s = tourSteps[tourStep], q = s.question;
+  if (isAnswered()) return;
+  const btn = document.getElementById('opt' + i);
+  const fb = document.getElementById('qFeedback');
+  if (i !== q.correct) {
+    if (btn && !btn.classList.contains('wrong')) btn.classList.add('wrong');
+    if (fb) { fb.innerHTML = q.options[i].feedback || ''; fb.classList.add('shown'); }
+    return;
+  }
+  answered.add(tourStep);
+  if (btn) btn.classList.add('right');
+  const list = document.getElementById('qList');
+  if (list) list.classList.add('settled');
+  if (fb) { fb.innerHTML = ''; fb.classList.remove('shown'); }
+  if (s.onCorrect) s.onCorrect();
+  const at = tourStep;
+  setTimeout(() => { if (tourStep === at) advance(); }, 850);
+};
+
+window.tourCheckNumeric = function () {
+  const s = tourSteps[tourStep], q = s.numeric;
+  const el = document.getElementById('numAnswer');
+  const val = parseFloat(String(el.value).replace(/[^0-9.\-]/g, ''));
+  if (!(isFinite(val) && Math.abs(val - q.answer) <= q.tolerance)) {
+    const fb = document.getElementById('qFeedback');
+    if (fb) { fb.innerHTML = q.wrongHint; fb.classList.add('shown'); }
+    el.classList.add('wrong-pick');
+    setTimeout(() => el.classList.remove('wrong-pick'), 350);
+    return;
+  }
+  answered.add(tourStep);
+  if (s.onCorrect) s.onCorrect();
+  const at = tourStep;
+  renderTourPanel();
+  setTimeout(() => { if (tourStep === at) advance(); }, 700);
+};
+
+window.tourSetQ = function (v) {
+  S.Q = parseInt(v, 10);
+  if (S.charges[0]) S.charges[0].q = Math.sign(S.charges[0].q) * S.Q;
+  invalidate(); renderTourPanel();
+};
+window.tourSetSign2 = function (v) {
+  if (S.charges.length > 1) { S.charges[1].q = parseInt(v, 10); invalidate(); }
+  renderTourPanel();
+};
+window.tourSetView = function (v) { setPose(v === '3d' ? 'space' : 'flat'); invalidate(); renderTourPanel(); };
+window.tourSetVectors = function (v) { S.vectors = v === '1'; renderTourPanel(); };
+window.tourSetR = function (v) {
+  const before = blocked();
+  S.r = parseFloat(v);
+  const el = document.getElementById('rVal');
+  if (el) el.textContent = 'r = ' + S.r.toFixed(1);
+  // only rebuild the panel when the gate actually opens — otherwise the slider
+  // would be torn out from under the thumb on every pixel of the drag
+  if (before === 'a' && blocked() !== 'a') renderTourPanel();
+};
+
+/* ---------- clicking on the diagram ---------- */
+function activeClickMode() {
+  const s = tourSteps[tourStep];
+  if (s.pick && !isAnswered()) return 'pick';
+  // probe drops are UNLIMITED — the action gate only decides when "Continue"
+  // appears, never when the learner is allowed to stop clicking
+  if (s.clickMode === 'placeNeg' && S.charges.length >= 2) return null;
+  if (s.clickMode) return s.clickMode;
+  return null;
+}
+let pressAt = null, pickFeedback = null;
+let hoverProbe = null;   // ghost test charge that tracks the cursor on 'probe' slides
+let hoverNeg = null;     // ghost negative charge that tracks the cursor on 'placeNeg' slides
+let droppingNeg = null;  // { x, y, z } — a committed negative charge falling into place
+canvas.addEventListener('pointerdown', e => { pressAt = [e.clientX, e.clientY]; });
+canvas.addEventListener('mousemove', e => {
+  const mode = activeClickMode();
+  canvas.style.cursor = mode ? 'crosshair' : '';
+  if (mode === 'probe') {
+    const w = unproject(...canvasPos(e));
+    hoverProbe = (w && v3.len(w) <= 11 && !S.charges.some(c => v3.len(v3.sub(w, c.p)) < 0.9)) ? w : null;
+  } else {
+    hoverProbe = null;
+  }
+  if (mode === 'placeNeg' && !droppingNeg) {
+    const w = unproject(...canvasPos(e));
+    hoverNeg = w ? [w[0], 0, w[2]] : null;
+  } else {
+    hoverNeg = null;
+  }
+});
+canvas.addEventListener('mouseleave', () => { hoverProbe = null; hoverNeg = null; });
+canvas.addEventListener('click', e => {
+  const mode = activeClickMode();
+  if (!mode) return;
+  // a pan/orbit drag also fires click — only treat a near-stationary press as a click
+  if (pressAt && Math.hypot(e.clientX - pressAt[0], e.clientY - pressAt[1]) > 6) return;
+  const w = unproject(...canvasPos(e));
+  if (!w) return;
+
+  if (mode === 'probe') {
+    if (S.charges.some(c => v3.len(v3.sub(w, c.p)) < 0.9)) return;  // inside a charge
+    if (v3.len(w) > 11) return;
+    const E = fieldAt(w);
+    probes.push({ p: w, dir: v3.norm(E), mag: v3.len(E) });
+    if (probes.length > 24) probes.shift();
+    release(w);
+    hoverProbe = null;
+    renderTourPanel();
+    return;
+  }
+
+  if (mode === 'placeNeg') {
+    if (droppingNeg) return;
+    if (v3.len(v3.sub(w, S.charges[0].p)) < 1.6 || v3.len(w) > 7) {
+      pickFeedback = { text: 'Give it some room — a couple of units from the + charge.', t: 2.2 };
+      return;
+    }
+    hoverNeg = null;
+    droppingNeg = { x: w[0], y: 3.5, z: w[2] };
+    invalidate();
+    return;
+  }
+
+  if (mode === 'pick') {
+    judgeNullPoint(w);
+  }
+});
+
+/* The neutral point of two equal like charges is their midpoint. Wrong clicks
+   are sorted into the three misconceptions that actually produce them, and
+   each gets told what is wrong with its reasoning — not "try again". */
+function judgeNullPoint(w) {
+  const [a, b] = S.charges;
+  if (!b) return;
+  const mid = v3.lerp(a.p, b.p, 0.5);
+  const axis = v3.norm(v3.sub(b.p, a.p));
+  const rel = v3.sub(w, mid);
+  const along = v3.dot(rel, axis);
+  const off = v3.len(v3.sub(rel, v3.mul(axis, along)));
+  const fb = document.getElementById('qFeedback');
+  const say = t => { pickFeedback = { text: t, t: 3.2 }; if (fb) { fb.innerHTML = t; fb.classList.add('shown'); } };
+
+  if (v3.len(rel) < 0.55) {
+    correctGlow = 1;
+    answered.add(tourStep);
+    renderTourPanel();
+    const at = tourStep;
+    setTimeout(() => { if (tourStep === at) advance(); }, 1100);
+    return;
+  }
+  if (S.charges.some(c => v3.len(v3.sub(w, c.p)) < 1.0)) {
+    say('Right at a charge the field is at its <b>strongest</b>, not zero — that is where all the lines are crowded together.');
+  } else if (off > 0.7) {
+    say('Off the line joining them, the two pushes point in <i>different directions</i>. Two arrows that are not opposite can never cancel.');
+  } else if (Math.abs(along) > 0.55) {
+    say('On the line, but nearer one charge than the other — so that one pushes harder and wins. Where are they matched?');
+  } else {
+    say('Close. Aim for the exact middle.');
+  }
+}
+let correctGlow = 0;
+
+/* =========================================================================
+   DRAWING
+   ========================================================================= */
+/* Arrowheads are placed by ARC LENGTH from the start of the line, not by a
+   fraction of it. A field line from a lone charge is traced out to r = 26, so
+   "30% along" put the head far outside the framed view — you had to zoom out
+   to find the arrows on the very picture that is meant to define them. A fixed
+   distance keeps every head in shot no matter how long the line runs.
+   Returns false when the line is shorter than the requested distance. */
+function headAt(pts, dist, fwd, col, width) {
+  if (pts.length < 2) return false;
+  let acc = 0, idx = -1;
+  for (let i = 1; i < pts.length; i++) {
+    acc += v3.len(v3.sub(pts[i], pts[i - 1]));
+    if (acc >= dist) { idx = i; break; }
+  }
+  if (idx < 0) return false;
+  headOn(pts, idx / (pts.length - 1), fwd, col, width);
+  return true;
+}
+function headOn(pts, frac, fwd, col, width) {
+  if (pts.length < 2) return;
+  const i = Math.max(1, Math.round(frac * (pts.length - 1)));
+  let a = pts[i - 1], b = pts[i];
+  if (!fwd) { const t = a; a = b; b = t; }
+  const dir = v3.norm(v3.sub(b, a));
+  const mid = v3.lerp(a, b, 0.5);
+  eng.arrow(v3.sub(mid, v3.mul(dir, 0.16)), v3.add(mid, v3.mul(dir, 0.16)), { color: col, width: width || 3.5 });
+}
+
+function drawShells() {
+  // two nested spheres as three great circles each — enough to read as a
+  // sphere without hiding the field lines behind a filled surface
+  for (const [r, col, lab] of [[2, '#0ea5e9', 'r = 2'], [4, '#6366f1', 'r = 4']]) {
+    for (let plane = 0; plane < 3; plane++) {
+      const pts = [];
+      for (let i = 0; i <= 72; i++) {
+        const a = i / 72 * Math.PI * 2, c = Math.cos(a) * r, s = Math.sin(a) * r;
+        pts.push(plane === 0 ? [c, s, 0] : plane === 1 ? [c, 0, s] : [0, c, s]);
+      }
+      eng.line(pts, { color: col, width: 1.8, dash: [0.22, 0.22] });
+    }
+    eng.label([0, -r - 0.35, 0], lab, { color: col, size: 17, lift: 0.6 });
+  }
+}
+
+/* The plates are drawn as flat bars lying IN the y = 0 plane — the slice
+   through each sheet — rather than as standing slabs. Everything else in this
+   view is a slice too, and a plate drawn as a 3D box would be the only object
+   on screen claiming a thickness the rest of the picture does not have. */
+function drawPlates() {
+  for (const sgn of [1, -1]) {
+    const x = -sgn * PLATE_X, col = sgn > 0 ? POS : NEG;
+    eng.poly([[x - 0.11, 0, -PLATE_HZ], [x + 0.11, 0, -PLATE_HZ],
+              [x + 0.11, 0, PLATE_HZ], [x - 0.11, 0, PLATE_HZ]],
+      col, { stroke: INK, strokeWidth: 1.6, depthBias: 0.2 });
+    for (let i = -2; i <= 2; i++) {
+      eng.label([x - sgn * 0.5, 0, i * 1.4], sgn > 0 ? '+' : '−', { color: col, size: 20, lift: 0.8 });
+    }
+    eng.label([x - sgn * 1.15, 0, PLATE_HZ + 0.55], sgn > 0 ? 'plate A' : 'plate B',
+      { color: col, size: 15, lift: 0.8 });
+  }
+}
+
+function drawSources() {
+  for (const c of S.charges) {
+    if (c.plate) continue;   // the plate grid is drawn as plates, not as 234 dots
+    const rad = 0.36 + 0.1 * Math.abs(c.q);
+    eng.sphere(c.p, rad, c.q > 0 ? POS : NEG,
+      { label: c.q > 0 ? '+' : '−', stroke: INK, strokeWidth: 2 });
+  }
+}
+
+function drawProbes() {
+  for (const pr of probes) {
+    const len = 0.5 + Math.min(1.3, pr.mag * 3.2);
+    eng.arrow(pr.p, v3.add(pr.p, v3.mul(pr.dir, len)), { color: E_COL, width: 4 });
+    eng.sphere(pr.p, 0.07, INK, {});
+  }
+}
+
+function drawFlights() {
+  for (const f of flights) {
+    const fade = Math.max(0, Math.min(1, (4.5 - f.life) / 0.7));
+    if (f.trail.length > 1) {
+      eng.line(f.trail, { color: 'rgba(249,115,22,' + (0.55 * fade).toFixed(2) + ')', width: 3 });
+    }
+    eng.sphere(f.p, 0.17, TEST, { label: '+', stroke: INK, strokeWidth: 1.5 });
+  }
+}
+
+function drawVectorGrid() {
+  for (let x = -6; x <= 6.01; x += 1.5) for (let z = -6; z <= 6.01; z += 1.5) {
+    const p = [x, 0, z];
+    if (S.charges.some(c => v3.len(v3.sub(p, c.p)) < 1.0)) continue;
+    const E = fieldAt(p), el = v3.len(E);
+    if (el < 0.004) continue;
+    const len = 0.3 + Math.min(0.75, el * 2.4);
+    eng.arrow(p, v3.add(p, v3.mul(v3.norm(E), len)), { color: 'rgba(234,88,12,0.55)', width: 2.5 });
+  }
+}
+
+function drawProbeOnLeash() {
+  const p = [S.r, 0, 0];
+  const E = fieldAt(p), el = v3.len(E);
+  eng.line([[0, 0, 0], p], { color: '#94a3b8', width: 1.6, dash: [0.2, 0.2] });
+  const fhat = v3.norm(E);
+  const flen = 0.45 + Math.min(2.0, el * 3.4);
+  eng.arrow(v3.add(p, v3.mul(fhat, 0.3)), v3.add(p, v3.mul(fhat, 0.3 + flen)), { color: F_COL, width: 5 });
+  eng.sphere(p, 0.2, TEST, { label: '+', stroke: INK, strokeWidth: 2 });
+  eng.label([S.r, 0, -0.95], 'F = ' + (K_F * el).toFixed(1) + ' N', { color: F_COL, size: 20, lift: 1.2 });
+  eng.label([S.r / 2, 0, 0.62], 'r = ' + S.r.toFixed(1), { color: '#64748b', size: 17, lift: 1.2 });
+}
+
+/* The held test charge is a HYPOTHETICAL until they commit — the question is
+   "what *would* happen if we placed one here". So it is drawn mid-manifestation,
+   pulsing in and out of existence, rather than as a solid object already sitting
+   in the field. The moment they answer it becomes real and is released. */
+function drawHeld() {
+  if (!held) return;
+  const a = 0.28 + 0.62 * (0.5 - 0.5 * Math.cos(ghostT * 3.2));
+  const f = x => x.toFixed(2);
+  // highlight is passed explicitly: engine3d's lighten() parses hex only, and
+  // would choke on the rgba string this needs for the fade.
+  eng.sphere(held, 0.19, 'rgba(249,115,22,' + f(a) + ')',
+    { highlight: 'rgba(253,186,116,' + f(a) + ')', label: '+',
+      labelColor: 'rgba(255,255,255,' + f(a) + ')', stroke: 'rgba(26,26,46,' + f(a) + ')', strokeWidth: 2 });
+  eng.label(v3.add(held, [0, 0, 0.85]), 'test charge', { color: 'rgba(100,116,139,' + f(a) + ')', size: 16, lift: 1.2 });
+}
+let ghostT = 0;
+
+/* A ghost test charge that tracks the cursor on 'probe' slides — same
+   pulsing hypothetical treatment as drawHeld(), but following the mouse
+   instead of sitting at a fixed spot, so you can see where a drop will land
+   before you click. */
+function drawHoverProbe() {
+  if (!hoverProbe || held) return;
+  const a = 0.22 + 0.5 * (0.5 - 0.5 * Math.cos(ghostT * 3.2));
+  const f = x => x.toFixed(2);
+  eng.sphere(hoverProbe, 0.19, 'rgba(249,115,22,' + f(a) + ')',
+    { highlight: 'rgba(253,186,116,' + f(a) + ')', label: '+',
+      labelColor: 'rgba(255,255,255,' + f(a) + ')', stroke: 'rgba(26,26,46,' + f(a) + ')', strokeWidth: 2 });
+}
+
+/* A pulsing negative-charge ghost that tracks the cursor on the dipole
+   placement slide, same hypothetical treatment as drawHoverProbe(). */
+function drawHoverNeg() {
+  if (!hoverNeg) return;
+  const a = 0.22 + 0.5 * (0.5 - 0.5 * Math.cos(ghostT * 3.2));
+  const f = x => x.toFixed(2);
+  eng.sphere(hoverNeg, 0.19, 'rgba(37,99,235,' + f(a) + ')',
+    { highlight: 'rgba(147,197,253,' + f(a) + ')', label: '−',
+      labelColor: 'rgba(255,255,255,' + f(a) + ')', stroke: 'rgba(26,26,46,' + f(a) + ')', strokeWidth: 2 });
+}
+
+// The negative charge, solid and falling, between commit and landing.
+function drawDroppingNeg() {
+  if (!droppingNeg) return;
+  eng.sphere([droppingNeg.x, droppingNeg.y, droppingNeg.z], 0.19, '#2563eb',
+    { highlight: '#93c5fd', label: '−', labelColor: '#fff', stroke: INK, strokeWidth: 2 });
+}
+
+// A source charge (the demo's main + or − charge) falling into place on slide entry.
+function drawDroppingSrc() {
+  if (!droppingSrc) return;
+  eng.sphere([droppingSrc.x, droppingSrc.y, droppingSrc.z], 0.36, droppingSrc.q > 0 ? POS : NEG,
+    { label: droppingSrc.q > 0 ? '+' : '−', stroke: INK, strokeWidth: 2 });
+}
+
+/* the null-point puzzle's own feedback lives on the diagram as well as in the
+   panel — a ring at the answer, once they have it */
+function drawNullMarker() {
+  if (S.charges.length < 2 || correctGlow <= 0) return;
+  const mid = v3.lerp(S.charges[0].p, S.charges[1].p, 0.5);
+  const pts = [];
+  for (let i = 0; i <= 40; i++) { const a = i / 40 * Math.PI * 2; pts.push(v3.add(mid, [Math.cos(a) * 0.45, 0, Math.sin(a) * 0.45])); }
+  eng.line(pts, { color: BRAND, width: 3 });
+  eng.label(v3.add(mid, [0, 0, -0.95]), 'E = 0', { color: BRAND, size: 18, lift: 1.4 });
+}
+
+let lastT = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000);
+  lastT = now;
+  // the opening trailer slide turns by itself — driven through camT so it
+  // composes with the settling ease instead of fighting it
+  if (tourStep === 0) { camT.yaw += dt * 0.25; if (!camSettling) eng.cam.yaw = camT.yaw; }
+  stepCamera(dt);
+  stepFlights(dt);
+  ghostT += dt;
+  if (heldTarget) {
+    heldDropY *= Math.exp(-dt * 6);
+    held = [heldTarget[0], heldTarget[1] + heldDropY, heldTarget[2]];
+    if (heldDropY < 0.01) { held = heldTarget.slice(); heldTarget = null; }
+  }
+  if (droppingNeg) {
+    droppingNeg.y *= Math.exp(-dt * 6);
+    if (droppingNeg.y < 0.01) {
+      S.charges.push({ p: [droppingNeg.x, 0, droppingNeg.z], q: -1 });
+      droppingNeg = null;
+      S.lines = true; lineGrow = 0;
+      renderTourPanel();
+    }
+  }
+  if (droppingSrc) {
+    droppingSrc.y *= Math.exp(-dt * 6);
+    if (droppingSrc.y < 0.01) {
+      S.charges.push({ p: [droppingSrc.x, 0, droppingSrc.z], q: droppingSrc.q });
+      droppingSrc = null;
+      invalidate();
+    }
+  }
+  if (S.lines && lineGrow < 1) lineGrow = Math.min(1, lineGrow + dt * 1.6);
+  if (pickFeedback) { pickFeedback.t -= dt; if (pickFeedback.t <= 0) pickFeedback = null; }
+  if (correctGlow > 0) correctGlow = Math.min(1, correctGlow + dt);
+
+  ctx.clearRect(0, 0, CW(), CH());
+  eng.begin(VW(), VH());
+
+  if (S.plates) drawPlates();
+  if (S.shells) drawShells();
+  if (S.vectors) drawVectorGrid();
+  if (S.lines) {
+    for (const ln of linesNow()) {
+      if (ln.pts.length < 2) continue;
+      const n = Math.max(2, Math.round(ln.pts.length * lineGrow));
+      const pts = ln.pts.slice(0, n);
+      eng.line(pts, { color: E_COL, width: 3 });
+      if (lineGrow > 0.55) {
+        // measured from where the line starts (at a charge), so the first head
+        // always sits just outside the source and inside the framed view
+        const grown = v3.len(v3.sub(pts[pts.length - 1], pts[0]));
+        headAt(ln.pts, Math.min(1.6, grown), ln.fwd, E_COL);
+        headAt(ln.pts, Math.min(4.0, grown), ln.fwd, E_COL);
+      }
+    }
+  }
+  drawProbes();
+  drawNullMarker();
+  drawSources();
+  if (S.probeOn) drawProbeOnLeash();
+  drawHeld();
+  drawHoverProbe();
+  drawHoverNeg();
+  drawDroppingNeg();
+  drawDroppingSrc();
+  drawFlights();
+  eng.flush(ctx);
+
+  // transient on-canvas note for a wrong click, drawn in screen space
+  if (pickFeedback) {
+    const a = Math.min(1, pickFeedback.t / 0.5);
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.font = '700 16px system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#b91c1c';
+    const cx = (panelW() + CW()) / 2;
+    ctx.fillText(stripTags(pickFeedback.text), cx, 40);
+    ctx.restore();
+  }
+  requestAnimationFrame(frame);
+}
+function stripTags(s) { return s.replace(/<[^>]*>/g, ''); }
+
+// the engine hands the camera back to the user the moment they drag it
+eng.onChange(() => { camSettling = false; });
+
+enterStep(0);
+window.BOOT_DONE = true;
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

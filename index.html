@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interactive teaching demos — Hamish Huggard</title>
+<link rel="icon" type="image/svg+xml" href="demos/img/favicon.svg">
+<link rel="apple-touch-icon" href="demos/img/favicon-180.png">
+<meta name="description" content="Six interactive demos where the learner discovers the rule for themselves, instead of being shown it.">
+<style>
+  /* Palette + chrome deliberately match demos/circuits.html — slate ink on
+     near-white paper, one purple accent, hairline borders. The demos and this
+     page should read as one piece of work. */
+  :root {
+    color-scheme: light dark;
+    --ink:      #1e293b;
+    --ink-soft: #475569;
+    --ink-mute: #64748b;
+    --line:     #e2e8f0;
+    --line-2:   #cbd5e1;
+    --paper:    #ffffff;
+    --paper-2:  #f8fafc;
+    --paper-3:  #fbfcfe;
+    --accent:   #6F2DA8;
+    --accent-soft: rgba(111, 45, 168, 0.10);
+    --shadow:   0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 28px -18px rgba(15, 23, 42, 0.35);
+    --shadow-lift: 0 2px 4px rgba(15, 23, 42, 0.05), 0 18px 34px -18px rgba(15, 23, 42, 0.45);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink:      #e8eef6;
+      --ink-soft: #b3c0d1;
+      --ink-mute: #8897ab;
+      --line:     #253044;
+      --line-2:   #33415a;
+      --paper:    #0e1420;
+      --paper-2:  #141c2b;
+      --paper-3:  #121a28;
+      --accent:   #c295f0;
+      --accent-soft: rgba(194, 149, 240, 0.14);
+      --shadow:   0 1px 2px rgba(0,0,0,0.4), 0 12px 28px -18px rgba(0,0,0,0.9);
+      --shadow-lift: 0 2px 4px rgba(0,0,0,0.5), 0 18px 34px -16px rgba(0,0,0,1);
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, system-ui, sans-serif;
+    background: var(--paper);
+    color: var(--ink);
+    line-height: 1.6;
+    font-size: 17px;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+  a { color: var(--accent); }
+  :focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 6px;
+  }
+
+  .skip {
+    position: absolute; left: -9999px; top: 0;
+    background: var(--paper); color: var(--ink);
+    padding: 10px 16px; border: 1px solid var(--line-2); border-radius: 8px; z-index: 50;
+  }
+  .skip:focus { left: 16px; top: 16px; }
+
+  /* ---- masthead ---- */
+  header.masthead {
+    border-bottom: 1px solid var(--line);
+    background:
+      radial-gradient(1100px 320px at 12% -40%, var(--accent-soft), transparent 70%),
+      var(--paper-3);
+  }
+  .masthead .wrap { padding-top: 68px; padding-bottom: 60px; }
+  .eyebrow {
+    font-size: 12px; font-weight: 700; letter-spacing: 0.10em;
+    text-transform: uppercase; color: var(--accent);
+    margin: 0 0 18px;
+  }
+  h1 {
+    font-size: clamp(30px, 5.2vw, 46px);
+    line-height: 1.12;
+    letter-spacing: -0.022em;
+    font-weight: 800;
+    margin: 0 0 20px;
+    max-width: 20ch;
+  }
+  h1 em { font-style: normal; color: var(--accent); }
+  .lede {
+    font-size: clamp(17px, 2.1vw, 19.5px);
+    color: var(--ink-soft);
+    max-width: 62ch;
+    margin: 0 0 14px;
+  }
+  .lede strong { color: var(--ink); font-weight: 700; }
+  .byline {
+    margin: 26px 0 0;
+    font-size: 14.5px; color: var(--ink-mute);
+    display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
+  }
+  .byline .dot { color: var(--line-2); }
+
+  /* ---- sections ---- */
+  section { padding: 56px 0; }
+  .section-head { margin-bottom: 28px; max-width: 62ch; }
+  h2 {
+    font-size: 13px; font-weight: 700; letter-spacing: 0.09em;
+    text-transform: uppercase; color: var(--ink-mute);
+    margin: 0 0 10px;
+  }
+  .section-head p { margin: 0; color: var(--ink-soft); font-size: 16.5px; }
+
+  /* ---- demo cards ---- */
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+    gap: 20px;
+    list-style: none; margin: 0; padding: 0;
+  }
+  .card {
+    position: relative;
+    display: flex; flex-direction: column;
+    background: var(--paper-2);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+    transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
+  }
+  .card:hover { transform: translateY(-3px); box-shadow: var(--shadow-lift); border-color: var(--line-2); }
+  .card:focus-within { border-color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) {
+    .card, .card:hover { transition: none; transform: none; }
+  }
+
+  .thumb {
+    display: block; width: 100%; height: 132px;
+    background: var(--paper);
+    border-bottom: 1px solid var(--line);
+  }
+  .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .thumb svg { display: block; width: 100%; height: 100%; }
+  /* motifs draw with currentColor + the accent, so they invert with the theme */
+  .thumb { color: var(--ink-soft); }
+
+  .card-body { padding: 18px 20px 20px; display: flex; flex-direction: column; flex: 1; }
+  .card h3 { font-size: 19px; line-height: 1.3; margin: 0 0 8px; letter-spacing: -0.01em; }
+  .card h3 a {
+    color: var(--ink); text-decoration: none;
+  }
+  /* stretched link: the whole card is the hit target, but the <a> is still the
+     only focusable, screen-reader-announced control */
+  .card h3 a::after { content: ""; position: absolute; inset: 0; }
+  .card h3 a:hover { color: var(--accent); }
+  .card p.desc { margin: 0 0 14px; font-size: 15.5px; color: var(--ink-soft); }
+  /* concepts covered — short noun phrases, never sentences */
+  .card ul.covers {
+    list-style: none; margin: 0 0 14px; padding: 0;
+    font-size: 15px; color: var(--ink-soft);
+  }
+  .card ul.covers li {
+    position: relative;
+    padding-left: 18px;
+    margin: 0 0 5px;
+    line-height: 1.45;
+  }
+  .card ul.covers li:last-child { margin-bottom: 0; }
+  .card ul.covers li::before {
+    content: "";
+    position: absolute; left: 2px; top: 0.62em;
+    width: 5px; height: 5px; border-radius: 50%;
+    background: var(--accent); opacity: 0.75;
+  }
+  .subject {
+    position: absolute; top: 12px; right: 12px;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--ink-mute); background: var(--paper);
+    border: 1px solid var(--line); border-radius: 999px;
+    padding: 3px 10px;
+  }
+  footer {
+    border-top: 1px solid var(--line);
+    padding: 32px 0 56px;
+    font-size: 14.5px; color: var(--ink-mute);
+  }
+  footer p { margin: 0 0 6px; }
+
+  @media (max-width: 640px) {
+    .wrap { padding: 0 18px; }
+    .masthead .wrap { padding-top: 44px; padding-bottom: 40px; }
+    section { padding: 40px 0; }
+    .thumb { height: 112px; }
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#demos">Skip to the demos</a>
+
+<header class="masthead">
+  <div class="wrap">
+    <p class="eyebrow">Interactive teaching</p>
+    <h1>Six demos where the learner <em>works out the rule</em> instead of being told it.</h1>
+    <p class="lede">
+      Each demo is a short sequence of
+      puzzles: commit to a prediction, the simulation adjudicates it, and a wrong answer
+      buys you the explanation you needed.
+    </p>
+    <p class="byline">
+      <span>Hamish Huggard</span>
+    </p>
+  </div>
+</header>
+
+<main>
+<section id="demos">
+  <div class="wrap">
+    <div class="section-head">
+      <h2>The demos</h2>
+    </div>
+
+    <ul class="grid">
+      <!-- 1. SHM -->
+      <li class="card">
+        <div class="thumb">
+          <img src="demos/img/thumb-shm.png" alt="Phasor circle and displacement–time sine wave from the simple harmonic motion demo" loading="lazy" decoding="async">
+        </div>
+        <div class="card-body">
+          <span class="subject">Physics</span>
+          <h3><a href="demos/shm-pendulum.html">Simple harmonic motion</a></h3>
+          <ul class="covers">
+            <li>Oscillation as a displacement–time graph</li>
+            <li>Why that graph is a sine wave</li>
+            <li>The phasor: circular motion behind the sine</li>
+            <li>Where velocity and acceleration peak — and a ∝ −x</li>
+          </ul>
+        </div>
+      </li>
+
+      <!-- 2. Circuits -->
+      <li class="card">
+        <div class="thumb">
+          <img src="demos/img/thumb-circuits.png" alt="A circuit drawn in 3D with height standing for voltage, charge flowing round the loop" loading="lazy" decoding="async">
+        </div>
+        <div class="card-body">
+          <span class="subject">Physics</span>
+          <h3><a href="demos/circuits.html">Circuits</a></h3>
+          <ul class="covers">
+            <li>Closed loops; conventional current vs electron drift</li>
+            <li>Voltage as height — energy gained, then dropped</li>
+            <li>Series vs parallel, and current conserved at a junction</li>
+            <li>Combining resistances; finding a fault</li>
+          </ul>
+        </div>
+      </li>
+
+      <!-- 3. Evolution -->
+      <li class="card">
+        <div class="thumb">
+          <img src="demos/img/thumb-evolution.png" alt="A colony of pale bugs on dark peat from the natural selection demo" loading="lazy" decoding="async">
+        </div>
+        <div class="card-body">
+          <span class="subject">Biology</span>
+          <h3><a href="demos/evolution.html">Natural selection</a></h3>
+          <ul class="covers">
+            <li>Selection by a predator, not by choice</li>
+            <li>Individuals don't change — populations do</li>
+            <li>Mutation as the source of variation</li>
+            <li>The three ingredients: variation, heredity, differential survival</li>
+          </ul>
+        </div>
+      </li>
+
+      <!-- 4. pH -->
+      <li class="card">
+        <div class="thumb">
+          <img src="demos/img/thumb-ph.png" alt="A test tube of pink alkaline solution beside a pH colour scale" loading="lazy" decoding="async">
+        </div>
+        <div class="card-body">
+          <span class="subject">Chemistry</span>
+          <h3><a href="demos/ph-indicators.html">pH &amp; indicators</a></h3>
+          <ul class="covers">
+            <li>Acid, base and neutral as an H⁺ / OH⁻ balance</li>
+            <li>pH as a log scale — ×10 dilution moves it by 1</li>
+            <li>Indicators are thresholds, not meters</li>
+            <li>Neutralisation, and catching the endpoint</li>
+          </ul>
+        </div>
+      </li>
+
+      <!-- 5. Electric field -->
+      <li class="card">
+        <div class="thumb">
+          <img src="demos/img/thumb-field.png" alt="Electric field lines running from a positive charge to a negative charge" loading="lazy" decoding="async">
+        </div>
+        <div class="card-body">
+          <span class="subject">Physics</span>
+          <h3><a href="demos/electric-field.html">Electric fields</a></h3>
+          <ul class="covers">
+            <li>Force on a test charge, and what flipping the sign does</li>
+            <li>What a field line means: direction and density</li>
+            <li>Why the falloff is 1/r²</li>
+            <li>Dipoles, the neutral point, and the uniform field between plates</li>
+          </ul>
+        </div>
+      </li>
+
+      <!-- 6. Gradient descent -->
+      <li class="card">
+        <div class="thumb">
+          <img src="demos/img/thumb-gradient.png" alt="A contour map of a loss surface with a descent path zig-zagging to the minimum" loading="lazy" decoding="async">
+        </div>
+        <div class="card-body">
+          <span class="subject">Machine learning</span>
+          <h3><a href="demos/gradient-descent.html">Gradient descent</a></h3>
+          <ul class="covers">
+            <li>Steepest descent is perpendicular to the contours</li>
+            <li>Why the steps shrink with nothing telling them to</li>
+            <li>One dial: too small costs, too large diverges</li>
+            <li>The gutter, momentum, and the local-minimum trap</li>
+          </ul>
+        </div>
+      </li>
+
+    </ul>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Hamish Huggard — interactive teaching.</p>
+    <p>Best viewed on a reasonably wide screen; every demo also runs on a phone.</p>
+  </div>
+</footer>
+
+</body>
+</html>

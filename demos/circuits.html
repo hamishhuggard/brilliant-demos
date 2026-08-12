@@ -1,0 +1,1762 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voltage as Height — 3D</title>
+<link rel="icon" type="image/svg+xml" href="img/favicon.svg">
+<link rel="apple-touch-icon" href="img/favicon-180.png">
+<link rel="stylesheet" href="css/sim.css">
+<!-- The guided-tour panel chrome (#tour-panel and friends) now lives in
+     css/sim.css, shared with shm-pendulum.html. This file adds nothing on top:
+     the canvas keeps the full viewport and shifts its projection centre right
+     by the panel width instead (see eng.begin / panelW). -->
+</head>
+<body>
+<a class="home-link" href="../index.html"><span class="arr" aria-hidden="true">←</span> Home</a>
+<div id="tour-panel"></div>
+<canvas id="sim"></canvas>
+<script src="lib/ui.js"></script>
+<script src="lib/engine3d.js"></script>
+<script>
+'use strict';
+const INK = '#1a1a2e', WIRE = '#475569', CUR = '#d97706', POS = '#e63946';
+// one hue per component TYPE: blue = source, teal shades = resistance
+// (R1 bright, R2 dark), slate = plain wire/switch, red = force / broken circuit
+// physics symbols (I, F) in serif italic — a sans capital I reads as a bar
+const SYM_FONT = 'Georgia, "Times New Roman", serif';
+const EMF_C = '#2563eb', RES_C = WIRE, RES2_C = WIRE, SWITCH_C = '#475569', FORCE = '#dc2626', CHG = '#2563eb';
+const resColor = label => label === 'R₂' ? RES2_C : RES_C;
+const SHADOW = '#94a3b8';
+const H_PER_V = 0.7;              // world height units per volt
+// Footprint. The two rails that carry components (the cells along x = −W, the
+// resistors along x = +W) run in z, so the z span is made noticeably longer
+// than the x span: components get room to breathe, and the plain switch/return
+// sides stay short — the proportions a textbook draws.
+const W = 3, zF = -5, zB = 5;     // full width in x, front/back in z
+const BUF = 0.6, LAND = 0.45;    // flat wire buffer at each corner; flat landing between ramps
+const Y0 = 1.6, SHY = 0;         // hill base height above the flat "shadow" circuit; shadow plane
+const PAR_DX = 1.7;              // outward x-offset of the 2nd parallel branch
+const RES_HALF = 0.85;            // half-length of the resistor's box symbol along its run (absolute, like CELL_HALF)
+
+const S = {
+  cells: 3,                       // each cell adds +1 V, so V_battery = cells volts
+  R1: 6, R2: 12, rmode: 'series',
+  view: 'flat',                   // the tour opens as a 2D schematic (see setCamera('flat') below)
+  switchClosed: true,
+  charges: true, force: false, heights: true, walls: true,
+  shadow: true, oldResistor: false, grid: true,
+  labels: true, terminals: true, showCurrent: true, flowArrows: false
+};
+
+const { canvas, ctx, W: CW, H: CH } = SimCanvas();
+const eng = Engine3D(canvas, { dist: 20, yaw: 2.62, pitch: 0.46, focal: 1.2 });
+
+/* ---------- animated view transition ----------
+   Switching between the 3D potential hill and the 2D schematic is one
+   continuous move, not a cut: the camera flies to the new pose while `hillAmt`
+   eases 0↔1. hillAmt scales every height in yOf(), so at 0 the whole structure
+   has literally sunk flat into the shadow circuit on the ground plane — the
+   schematic the hill was standing on turns out to be what's left of it.
+
+   camSettling: the easing only steers while a transition is in flight. Once
+   settled it lets go of the camera entirely, so the user's own pan/orbit isn't
+   dragged back to the preset pose. */
+const FLAT_YAW = Math.PI / 2;   // quarter turn → battery on top, resistors on the bottom, switch on the side
+const camT = { yaw: 2.62, pitch: 0.46, dist: 20, target: [0.8, 2.4, 0.4] };
+let camSettling = false, hillAmt = 1, hillTarget = 1;
+const wrapPi = a => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+const smooth = t => t * t * (3 - 2 * t);
+// hex → rgba with an explicit alpha, for fading canvas strokes in and out
+function fade(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`;
+}
+// blend two hex colours (used to crossfade the schematic from dim grey
+// "shadow under the hill" to full ink as the hill sinks away)
+function mixHex(a, b, t) {
+  const A = parseInt(a.slice(1), 16), B = parseInt(b.slice(1), 16), l = (x, y) => Math.round(x + (y - x) * t);
+  return `rgb(${l(A >> 16 & 255, B >> 16 & 255)},${l(A >> 8 & 255, B >> 8 & 255)},${l(A & 255, B & 255)})`;
+}
+
+function setCamera(view) {
+  // pitch is kept just shy of a true 90° top-down: at exactly PI/2 every
+  // point on the flat circuit collapses to the identical projected depth
+  // (z2 = 0 for all of them), so the painter's-algorithm sort falls back to
+  // arbitrary depth-bias/radius tie-breaks — e.g. electrons sorting behind
+  // the resistor's opaque box and disappearing under it. A hair off vertical
+  // keeps a real (if tiny) depth gradient across the plane so occlusion is
+  // still governed by which component is actually drawn on top, while still
+  // reading as a straight-down bird's-eye view.
+  // flat view is a 2D schematic — there is nothing to orbit around, and
+  // orbiting it only tips the diagram off-square, so drag pans instead
+  eng.panOnly = view === 'flat';
+  camSettling = true;
+  hillTarget = view === 'flat' ? 0 : 1;
+  if (view === 'flat') { camT.yaw = FLAT_YAW; camT.pitch = 1.55; camT.dist = 15; camT.target = [0, SHY, 0]; }
+  else { camT.yaw = 2.62; camT.pitch = 0.46; camT.dist = 20; camT.target = [0.8, 2.4, 0.4]; }
+}
+function snapCamera() {
+  eng.cam.yaw = camT.yaw; eng.cam.pitch = camT.pitch; eng.cam.dist = camT.dist;
+  eng.cam.target = camT.target.slice();
+  hillAmt = hillTarget; camSettling = false;
+}
+function stepCamera(dt) {
+  const k = 1 - Math.exp(-dt * 3.2);
+  // the hill height always chases its target, even when the camera itself has
+  // settled: stepping on to a step that doesn't call setCamera must not leave
+  // the structure frozen part-way up (every height on screen would be scaled)
+  if (!camSettling) {
+    hillAmt += (hillTarget - hillAmt) * k;
+    if (Math.abs(hillTarget - hillAmt) < 0.004) hillAmt = hillTarget;
+    return;
+  }
+  eng.cam.yaw += wrapPi(camT.yaw - eng.cam.yaw) * k;
+  eng.cam.pitch += (camT.pitch - eng.cam.pitch) * k;
+  eng.cam.dist += (camT.dist - eng.cam.dist) * k;
+  for (let i = 0; i < 3; i++) eng.cam.target[i] += (camT.target[i] - eng.cam.target[i]) * k;
+  hillAmt += (hillTarget - hillAmt) * k;
+  const done = Math.abs(wrapPi(camT.yaw - eng.cam.yaw)) < 0.004
+    && Math.abs(camT.pitch - eng.cam.pitch) < 0.004
+    && Math.abs(camT.dist - eng.cam.dist) < 0.02
+    && Math.abs(hillTarget - hillAmt) < 0.004;
+  if (done) snapCamera();
+}
+// Open at the 3D hill pose, already landed — step 1 is the orbiting "here's
+// what we'll build up to" frame, so the first frame has to actually be 3D.
+setCamera('hill');
+snapCamera();
+
+/* ---------- path helpers ---------- */
+function pathLen(pts) { let L = 0; for (let i = 1; i < pts.length; i++) L += v3.len(v3.sub(pts[i], pts[i - 1])); return L; }
+function pathPoint(pts, s) {
+  for (let i = 1; i < pts.length; i++) {
+    const d = v3.len(v3.sub(pts[i], pts[i - 1]));
+    if (s <= d) return { p: v3.lerp(pts[i - 1], pts[i], s / d), dir: v3.norm(v3.sub(pts[i], pts[i - 1])) };
+    s -= d;
+  }
+  const n = pts.length;
+  return { p: pts[n - 1], dir: v3.norm(v3.sub(pts[n - 1], pts[n - 2])) };
+}
+function subdiv(a, b, n) { const out = []; for (let i = 0; i <= n; i++) out.push(v3.lerp(a, b, i / n)); return out; }
+// The painter's-algorithm depth of a drawn segment is its *average* depth, so a
+// long segment sorts as if it were all at its midpoint — an electron riding near
+// its close end sorts behind it, one near the far end sorts in front, and the
+// charge blinks in and out as it travels. Chopping the track into short pieces
+// (max SEG world units) keeps each piece's depth span well under E_LIFT, so the
+// bias always wins and the charges stay on top.
+const SEG = 0.4;
+const segs = (a, b) => Math.max(1, Math.ceil(v3.len(v3.sub(b, a)) / SEG));
+const subdivAuto = (a, b) => subdiv(a, b, segs(a, b));
+function subdivPathAuto(pts) {
+  const out = [];
+  for (let i = 0; i < pts.length - 1; i++) out.push(...subdivAuto(pts[i], pts[i + 1]).slice(i === 0 ? 0 : 1));
+  return out;
+}
+function subdivPath(pts, n) { const out = []; for (let i = 0; i < pts.length - 1; i++) out.push(...subdiv(pts[i], pts[i + 1], n).slice(i === 0 ? 0 : 1)); return out; }
+// flat lead -> sloped body -> flat lead, so the hill's slope spans exactly the
+// component symbol's width in the flat circuit (componentFlat's ls..le), not
+// the whole run between wire nodes. `f` = lead fraction at each end.
+function symProfile(a, b, f) {
+  const a1 = v3.lerp(a, b, f); a1[1] = a[1];
+  const b1 = v3.lerp(a, b, 1 - f); b1[1] = b[1];
+  return [a, a1, b1, b];
+}
+// both component symbols have a fixed absolute half-width along the run, so a
+// resistor drawn on a long parallel rail is the same size as one on a short
+// series rail — a textbook box, not a stretched one
+function absLead(a, b, half) {
+  const L = v3.len(v3.sub(b, a));
+  return Math.max(0.06, Math.min(0.44, 0.5 - half / L));
+}
+const resLead = (a, b) => absLead(a, b, RES_HALF);
+const resProfile = (a, b) => symProfile(a, b, resLead(a, b));
+const CELL_HALF = 0.26;
+function cellLead(a, b) {
+  const L = v3.len(v3.sub(b, a));
+  return Math.max(0.06, Math.min(0.44, 0.5 - CELL_HALF / L));
+}
+const cellProfile = (a, b) => symProfile(a, b, cellLead(a, b));
+function zigzag(a, b, zigs, amp) {
+  const dir = v3.norm(v3.sub(b, a)), perp = v3.norm(v3.cross(dir, [0, 1, 0])), L = v3.len(v3.sub(b, a));
+  const s0 = L * 0.16, s1 = L * 0.84, pts = [a, v3.add(a, v3.mul(dir, s0))];
+  for (let i = 0; i < zigs; i++) {
+    const t = s0 + (s1 - s0) * ((i + 0.5) / zigs);
+    pts.push(v3.add(v3.add(a, v3.mul(dir, t)), v3.mul(perp, (i % 2 ? -1 : 1) * amp)));
+  }
+  pts.push(v3.add(a, v3.mul(dir, s1)), b); return pts;
+}
+const midZ = (a, b) => (a[2] + b[2]) / 2;
+// hillAmt scales every height about the ground plane, so the whole 3D structure
+// sinks into the flat schematic as the view transitions to 2D
+const yOf = v => SHY + (Y0 + v * H_PER_V - SHY) * hillAmt;
+
+/* ---------- geometry ----------
+   Runs are directed in the CONVENTIONAL CURRENT direction: up the cell
+   escalator, along the top rail, down through the resistors, along the bottom
+   rail (past the switch) and back.
+
+   This has to be the positive-charge direction, because height here is electric
+   potential and the escalator RAISES it: inside a source, conventional current
+   is what flows − → +, so the foot of the escalator is the − terminal and the
+   top is +. (Electrons do the opposite — they are pushed + → − inside the
+   battery — which is why drawCharges runs them backwards along these same runs.)
+
+   Heights = electric potential, recomputed every frame
+   from the animated current `Idisp`, so opening the switch smoothly flattens
+   the resistor drops and grows a cliff across the switch. */
+// opts.ramp/opts.land: fixed component-body sizes, centred in the run with
+// plain wire filling the rest. Used for the battery so its cells read as ONE
+// compact stack (as on a real schematic) instead of three cells strung out
+// along the entire rail. Without it, bodies are spread to fill the span.
+function ladder(x, zStart, zEnd, vStart, dropVs, kind, opts) {
+  opts = opts || {};
+  const steps = dropVs.length, dir = Math.sign(zEnd - zStart), span = Math.abs(zEnd - zStart);
+  let buf, land, rampLen;
+  if (opts.ramp) {
+    rampLen = opts.ramp; land = opts.land || 0;
+    buf = Math.max(BUF, (span - steps * rampLen - (steps - 1) * land) / 2);
+  } else {
+    buf = BUF;
+    land = steps > 1 ? Math.min(LAND, (span - 2 * BUF) / (steps * 1.6)) : 0;
+    rampLen = (span - 2 * BUF - (steps - 1) * land) / steps;
+  }
+  const nodes = [], kinds = []; let z = zStart, v = vStart;
+  nodes.push([x, yOf(v), z]);
+  z += dir * buf; nodes.push([x, yOf(v), z]); kinds.push('wire');
+  for (let k = 0; k < steps; k++) {
+    v += dropVs[k]; z += dir * rampLen; nodes.push([x, yOf(v), z]); kinds.push(kind);
+    if (k < steps - 1) { z += dir * land; nodes.push([x, yOf(v), z]); kinds.push('wire'); }
+  }
+  z += dir * buf; nodes.push([x, yOf(v), z]); kinds.push('wire');
+  return { nodes, kinds };
+}
+function ladderRuns(L, I, rampMetas) {
+  const runs = []; let ri = 0;
+  for (let i = 0; i < L.kinds.length; i++) {
+    const run = { pts: [L.nodes[i], L.nodes[i + 1]], kind: L.kinds[i], I };
+    if (L.kinds[i] !== 'wire') Object.assign(run, rampMetas[ri++] || {});
+    runs.push(run);
+  }
+  return runs;
+}
+
+function buildCircuit(Idisp) {
+  const cells = S.cells, Vbat = cells;          // each cell +1 V
+  const R1 = S.R1, R2 = S.R2, mode = S.rmode;
+  let Rtot, I1nom, I2nom;
+  if (mode === 'one') Rtot = R1;
+  else if (mode === 'parallel') { Rtot = 1 / (1 / R1 + 1 / R2); I1nom = Vbat / R1; I2nom = Vbat / R2; }
+  else Rtot = R1 + R2;
+  const Inom = Vbat / Rtot;
+  const scale = Inom > 1e-9 ? Idisp / Inom : 0;  // fraction of full current (0 = switch open)
+
+  // escalator: FL(0) → BL(Vbat), one +1 V ramp per cell
+  const Lc = ladder(-W, zF, zB, 0, Array(cells).fill(1), 'cell', { ramp: 0.62, land: 0.16 });
+  const FL = Lc.nodes[0], BL = Lc.nodes[Lc.nodes.length - 1];
+  const cellRuns = ladderRuns(Lc, Idisp, Array(cells).fill(0).map((_, k) =>
+    ({ label: '+1 V', firstCell: k === 0, lastCell: k === cells - 1 })))
+    .map(r => r.kind === 'cell' ? { ...r, pts: cellProfile(r.pts[0], r.pts[1]) } : r);
+
+  const BR = [W, yOf(Vbat), zB];
+  let rightRuns, FR, outerCorners = [];
+  if (mode === 'parallel') {
+    // top/bottom rails run straight through to R2's corner; R1 taps the rail
+    // at BR/FR (like a rectangle with a middle divider), instead of forking
+    // and rejoining mid-ramp.
+    const NAtop = [W, yOf(Vbat), zB - BUF];
+    const vBot = Vbat * (1 - scale);            // resistor-bottom potential (0 when closed)
+    const NBbot = [W, yOf(vBot), zF + BUF];
+    const TA2 = [W + PAR_DX, yOf(Vbat), zB], TB2 = [W + PAR_DX, yOf(vBot), zF];
+    const NA2 = [W + PAR_DX, yOf(Vbat), zB - BUF], NB2 = [W + PAR_DX, yOf(vBot), zF + BUF];
+    FR = [W, yOf(vBot), zF];
+    outerCorners = [TA2, TB2];              // R2's outer rail also needs its own guide lines down to the shadow
+    rightRuns = [
+      { pts: [BR, TA2], kind: 'wire', I: scale * I2nom },
+      { pts: [BR, NAtop], kind: 'wire', I: scale * I1nom },
+      { pts: [NAtop, NBbot], kind: 'res', I: scale * I1nom, label: 'R₁', R: R1 },
+      { pts: [NBbot, FR], kind: 'wire', I: scale * I1nom },
+      { pts: [TA2, NA2], kind: 'wire', I: scale * I2nom },
+      { pts: [NA2, NB2], kind: 'res', I: scale * I2nom, label: 'R₂', R: R2 },
+      { pts: [NB2, TB2], kind: 'wire', I: scale * I2nom },
+      { pts: [TB2, FR], kind: 'wire', I: scale * I2nom }
+    ];
+  } else if (mode === 'one') {
+    const L1 = ladder(W, zB, zF, Vbat, [-scale * Vbat], 'res');   // single ramp drops I·R = scale·Vbat
+    FR = L1.nodes[L1.nodes.length - 1];
+    rightRuns = ladderRuns(L1, Idisp, [{ label: 'R', R: R1 }]);
+  } else { // series
+    const L2 = ladder(W, zB, zF, Vbat, [-scale * (Vbat * R1 / Rtot), -scale * (Vbat * R2 / Rtot)], 'res');
+    FR = L2.nodes[L2.nodes.length - 1];
+    rightRuns = ladderRuns(L2, Idisp, [{ label: 'R₁', R: R1 }, { label: 'R₂', R: R2 }]);
+  }
+
+  rightRuns = rightRuns.map(r => r.kind === 'res' ? { ...r, pts: resProfile(r.pts[0], r.pts[r.pts.length - 1]) } : r);
+
+  // bottom rail with the switch: FR(vFR) → SWa → [switch cliff] → SWb(0) → FL(0)
+  // Resistor-bottom potential: what the battery lifted, minus what the
+  // resistors dropped — identical in all three wiring modes. Computed from the
+  // physics rather than read back out of FR[1], because yOf() is scaled by the
+  // sink animation and so isn't invertible while a view transition is running.
+  const vFR = Vbat * (1 - scale);
+  const SWa = [0.6, yOf(vFR), zF], SWb = [-0.6, yOf(0), zF];
+  const bottomRuns = [
+    { pts: [FR, SWa], kind: 'wire', I: Idisp },
+    { pts: [SWa, SWb], kind: 'switch', I: Idisp, drop: vFR },
+    { pts: [SWb, FL], kind: 'wire', I: Idisp, rail: 'bottom' }
+  ];
+
+  const topRail = { pts: [BL, BR], kind: 'wire', I: Idisp, rail: 'top' };
+  const runs = [...cellRuns, topRail, ...rightRuns, ...bottomRuns];
+  // footprint corners for the vertical dashed guide lines down to the shadow
+  // circuit — each corner's own height (not a fixed reference), so the lines
+  // reach all the way up to wherever the hill actually sits above them.
+  const corners = [FL, BL, BR, FR, ...outerCorners];
+
+  // loop topology for the electron placer: a single cycle, or (parallel) a
+  // single-file "spine" (merge→bottom→cells→top→fork) plus two branches.
+  const nCells = cellRuns.length, iTop = nCells, iR0 = nCells + 1, iBot0 = nCells + 1 + rightRuns.length;
+  let loop;
+  if (mode === 'parallel') {
+    loop = {
+      kind: 'fork',
+      spine: [iBot0, iBot0 + 1, iBot0 + 2, ...cellRuns.map((_, i) => i), iTop],  // FR → … → BR
+      A: [iR0 + 1, iR0 + 2, iR0 + 3],                                            // R₁ branch (BR→FR)
+      B: [iR0 + 0, iR0 + 4, iR0 + 5, iR0 + 6, iR0 + 7],                          // R₂ branch (BR→FR)
+      fA: Inom > 1e-9 ? I1nom / Inom : 0.5,   // fraction of loop current down each branch
+      fB: Inom > 1e-9 ? I2nom / Inom : 0.5
+    };
+  } else {
+    loop = { kind: 'single', order: runs.map((_, i) => i) };
+  }
+  return { runs, Vbat, Rtot, Inom, scale, mode, corners, loop };
+}
+
+/* ---------- electrons: deterministic placement (even spacing, zipper fork) ----------
+   Electrons sit at a uniform spacing everywhere round the loop; on a parallel
+   branch they simply move slower (speed ∝ that branch's current), so the spacing
+   — and hence the density — stays uniform. At the fork each electron is routed
+   down one branch or the other in the current ratio (strict A,B,A,B when R₁=R₂),
+   and the two streams re-interleave at the merge like a zipper. Positions are
+   derived from ONE global phase each frame rather than integrated per particle,
+   so nothing drifts, clumps, or leaves gaps at the nodes. */
+const ESPC = 0.6;                                   // electron spacing (world units)
+let ePhase = 0;                                     // global loop phase, advances ∝ current
+function loopPolyline(runs, idxs) {                 // stitch runs into one continuous polyline
+  const pts = [];
+  idxs.forEach((id, i) => { const rp = runs[id].pts; pts.push(...(i === 0 ? rp : rp.slice(1))); });
+  return pts;
+}
+// arc span of an OPEN switch along a stitched polyline — the physical break in
+// the circuit. Electrons can't sit in mid-air across a gap, so the placer skips
+// that stretch (rather than parking a frozen queue of them across the opening).
+function gapSpan(runs, idxs) {
+  let acc = 0;
+  for (const id of idxs) {
+    const r = runs[id], L = pathLen(r.pts);
+    if (r.kind === 'switch' && r.drop > 0.15) return [acc, acc + L];
+    acc += L;
+  }
+  return null;
+}
+// E_LIFT: electrons ride *on* the track, so their depth is within a hair of the
+// wire segment they sit on. The track is drawn as subdivided segments whose
+// depth is the average over the whole segment, so an electron near a segment's
+// near end sorts in front of it and one near the far end sorts behind — which
+// is why they flickered in and out as they travelled. A forward depth bias
+// larger than one segment's depth span puts them reliably on top of the wire
+// while still letting genuinely nearer geometry occlude them.
+const E_LIFT = 1.1;
+function eSphere(p) {
+  eng.sphere(v3.add(p, [0, 0.02, 0]), 0.14, CHG,
+    { stroke: shade(CHG, 0.7), strokeWidth: 1.5, label: '−', depthBias: E_LIFT });
+}
+// weighted interleave (Bresenham tick): electron m goes to branch A in the ratio f
+const toA = (m, f) => Math.floor((m + 1) * f) > Math.floor(m * f);
+/* Walk a train of evenly spaced particles round the loop and hand each one's
+   polyline + arc position to `cb`. `theta` advances along the CONVENTIONAL
+   current direction (runs are ordered that way); `rev` walks it backwards, for
+   electrons.
+
+   In the parallel topology the train is indexed by particle, not by position:
+   index m rides the spine and then continues onto whichever branch the zipper
+   routes it to, as ONE continuous trip. (The earlier version placed spine and
+   branch particles from two independent phases anchored at the spine's length,
+   which don't line up unless the branch transit happens to be a whole number of
+   spacings — so a particle reaching the fork blinked out and reappeared part
+   way down its branch.) The unavoidable hand-off between one index and the next
+   now happens at the merge node, where two streams zipper anyway. */
+function eachOnLoop(runs, loop, theta, spc, rev, cb) {
+  if (loop.kind === 'single') {                     // series/one: uniform current → uniform speed & spacing
+    const pts = loopPolyline(runs, loop.order), Ltot = pathLen(pts);
+    const gap = gapSpan(runs, loop.order);
+    const N = Math.max(1, Math.round(Ltot / spc)), step = Ltot / N;   // exact divisor → seamless wrap
+    const t = rev ? -theta : theta;
+    for (let i = 0; i < N; i++) {
+      const s = ((t + i * step) % Ltot + Ltot) % Ltot;
+      if (gap && s > gap[0] - 0.1 && s < gap[1] + 0.1) continue;
+      cb(pts, s, Ltot, true);
+    }
+    return;
+  }
+  const sp = loopPolyline(runs, loop.spine), Ls = pathLen(sp);
+  const aP = loopPolyline(runs, loop.A), La = pathLen(aP);
+  const bP = loopPolyline(runs, loop.B), Lb = pathLen(bP);
+  const gap = gapSpan(runs, loop.spine);
+  // Each branch stitched onto the spine is a CLOSED circuit in its own right —
+  // spine (merge → fork) then branch (fork → merge), ending where it began. A
+  // particle therefore lives on ONE continuous polyline for its whole lap, so
+  // headings smooth right through the fork and the merge instead of clamping at
+  // a leg boundary (which made arrows snap round the inner branch's corners and
+  // blink out where the branches rejoin).
+  const cA = sp.concat(aP.slice(1)), LcA = Ls + La;
+  const cB = sp.concat(bP.slice(1)), LcB = Ls + Lb;
+  // branch transit measured in theta: a branch carrying a fraction f of the
+  // current is travelled at rate f, which keeps the spacing uniform everywhere
+  // A lap starts and ends at the SAME node (the merge): p = 0 is the head of
+  // the spine and p = Ls + T is the tail of the branch. So the particle that
+  // dies there must die exactly as its replacement is born, or one arrow
+  // blinks out at the corner and a different one blinks in a moment later.
+  // Births are on an exact spc lattice, so the lap has to be a whole number
+  // of spacings — the same quantisation the 'single' case above applies to
+  // Ltot. Snapping moves the branch speed by well under 2%, which is not
+  // visible; the blink is.
+  const snapT = T => Math.max(1, Math.round((Ls + T) / spc)) * spc - Ls;
+  const TA = snapT(La / Math.max(loop.fA, 1e-6));
+  const TB = snapT(Lb / Math.max(loop.fB, 1e-6));
+  // travel progress of particle m: p ∈ [0, Ls) on the spine, then [Ls, Ls+T) on
+  // its branch. Reversal runs the same trip backwards in time, not backwards
+  // along the geometry.
+  const tau = rev ? -theta : theta;
+  const mHi = Math.floor(tau / spc), mLo = Math.ceil((tau - Ls - Math.max(TA, TB)) / spc);
+  for (let m = mLo; m <= mHi; m++) {
+    const onA = toA(m, loop.fA);
+    const pts = onA ? cA : cB, Lc = onA ? LcA : LcB;
+    const T = onA ? TA : TB, f = onA ? La / TA : Lb / TB;
+    const p = tau - m * spc;
+    if (p < 0 || p >= Ls + T) continue;
+    // travel → arclength: 1:1 down the spine, then compressed by the branch's
+    // current share so the spacing stays uniform once the loop splits
+    const s = p < Ls ? p : Ls + (p - Ls) * f;
+    if (p < Ls && gap && s > gap[0] - 0.1 && s < gap[1] + 0.1) continue;
+    cb(pts, s, Lc, true);
+  }
+}
+function drawCharges(runs, loop, theta) {
+  eachOnLoop(runs, loop, theta, ESPC, true, (pts, s) => eSphere(pathPoint(pts, s).p));
+}
+
+/* ---------- conventional-current flow arrows ----------
+   A train of short red arrows running round the loop, spaced like the electrons
+   but travelling the OTHER way: conventional current is the flow of positive
+   charge. They share `ePhase` (negated) so the two streams are visibly locked
+   into opposite motion at the same speed, which is the whole point of the step. */
+const CSPC = 1.15, CARROW = 0.3, TURN = 0.7;   // TURN = arc distance over which an arrow swings round a corner
+/* Smoothed heading: the Hann-weighted average of the path's direction over the
+   arc [s − TURN, s + TURN].
+
+   It has to be an *integral*, not a sample average. The path's direction is
+   piecewise constant (one value per straight segment), so any fixed set of
+   sample points gives a piecewise-constant result too — each sample flips the
+   instant it crosses the corner and the mean jumps by that sample's share of
+   the turn. That's the jerk: five equally weighted samples = five visible
+   clicks per corner, and weighting or adding samples only subdivides them.
+
+   Integrating is both exact and cheap here, precisely because the direction is
+   piecewise constant: each segment contributes its direction times the weight
+   integrated over the segment's overlap with the window, and that overlap grows
+   and shrinks continuously as the arrow advances. W is the Hann antiderivative,
+   normalised so a straight run comes out unit length. */
+const hannW = u => 0.5 * (u + (TURN / Math.PI) * Math.sin(Math.PI * u / TURN));
+function smoothDir(pts, s, Ltot, closed) {
+  let dx = 0, dy = 0, dz = 0, acc = 0;
+  // three laps of the segment list cover a window that wraps past either end
+  for (let lap = -1; lap <= 1; lap++) {
+    if (!closed && lap !== 0) continue;
+    let a = lap * Ltot;
+    for (let i = 1; i < pts.length; i++) {
+      const seg = v3.sub(pts[i], pts[i - 1]), L = v3.len(seg), b = a + L;
+      // clip [a,b] against the window, in coordinates relative to the centre
+      const lo = Math.max(a - s, -TURN), hi = Math.min(b - s, TURN);
+      if (L > 1e-9 && hi > lo) {
+        const w = hannW(hi) - hannW(lo), d = v3.mul(seg, w / L);
+        dx += d[0]; dy += d[1]; dz += d[2]; acc += w;
+      }
+      a = b;
+    }
+  }
+  return acc > 1e-9 && v3.len([dx, dy, dz]) > 1e-9 ? v3.norm([dx, dy, dz]) : null;
+}
+function drawFlowArrows(runs, loop, theta, alpha) {
+  // alpha rides the same eased Idisp/Inom fraction (C.scale) that already
+  // smooths the potential-hill heights, so the arrows fade out together as
+  // the switch opens instead of vanishing the instant a hard threshold trips,
+  // and fade back in the same way when it closes.
+  const col = fade(POS, alpha);
+  eachOnLoop(runs, loop, theta, CSPC, false, (pts, s, Ltot, closed) => {
+    // heading samples wrap round a closed loop, but clamp on a branch/spine leg
+    const at = u => pathPoint(pts, closed ? ((u % Ltot) + Ltot) % Ltot : Math.max(0, Math.min(Ltot, u)));
+    // Rigid arrow: it keeps the direction of whatever segment its CENTRE is on,
+    // so it stays perfectly straight along a rail, overshoots the corner by half
+    // its length, then flips 90° in one go — instead of bending round the bend.
+    // (runs are ordered along the conventional-current direction, so +dir is it)
+    // ...but a hard snap looks like a glitch, so the heading is smoothed over
+    // TURN either side: away from a corner the whole window agrees (dead
+    // straight), and across one it swings the arrow continuously through 90°
+    // over that short stretch of travel.
+    const c = at(s);
+    const dir = smoothDir(pts, s, Ltot, closed) || c.dir;
+    const head = v3.add(c.p, v3.mul(dir, CARROW));
+    const tail = v3.add(c.p, v3.mul(dir, -CARROW));
+    eng.arrow(v3.add(tail, [0, 0.03, 0]), v3.add(head, [0, 0.03, 0]),
+      { color: col, width: 4, depthBias: E_LIFT });
+  });
+}
+
+/* ---------- drawing ---------- */
+function drawGrid() {
+  // grid extent must stay well under the camera's orbit distance — if a grid
+  // line reaches nearly as far as the camera itself, orbiting can swing it
+  // right past the near side of the lens, where depth collapses toward 0 and
+  // the line's projected width (which scales as 1/depth) explodes. The flat
+  // view's near-vertical camera never gets close to any grid point (depth
+  // stays ~constant everywhere), so it can safely use a much bigger extent
+  // to cover the screen; the orbiting hill view can't.
+  const yv = SHY - 0.02, ext = S.view === 'flat' ? 20 : 9, step = 0.5;  // 0.5 divides evenly into the circuit's footprint (W=4, zF=-3.5), so its left/bottom edges sit exactly on a gridline
+  for (let x = -ext; x <= ext + 0.01; x += step) eng.line([[x, yv, -ext], [x, yv, ext]], { color: '#e2e8f0', width: 1.5, depthOverride: 900 });
+  for (let z = -ext; z <= ext + 0.01; z += step) eng.line([[-ext, yv, z], [ext, yv, z]], { color: '#e2e8f0', width: 1.5, depthOverride: 900 });
+}
+function wallTint(s) {
+  const a = hillAmt;                                        // skirts fade out with the sink
+  if (s.kind === 'cell') return `rgba(37,99,235,${0.16 * a})`;
+  if (s.kind === 'res') return s.label === 'R₂' ? `rgba(17,94,89,${0.16 * a})` : `rgba(13,148,136,${0.15 * a})`;
+  if (s.kind === 'switch') return `rgba(230,57,70,${0.12 * a})`;   // the cliff = broken circuit
+  return `rgba(100,116,139,${0.13 * a})`;
+}
+function drawWalls(runs) {
+  // one continuous skirt from every run down to the flat shadow circuit;
+  // component tint only where the track actually slopes (= the symbol's
+  // width), so the coloured wall lines up with the component edges.
+  for (const s of runs) {
+    for (let i = 0; i < s.pts.length - 1; i++) {
+      const a = s.pts[i], b = s.pts[i + 1];
+      const sloped = Math.abs(a[1] - b[1]) > 0.01;
+      const ga = [a[0], SHY, a[2]], gb = [b[0], SHY, b[2]];
+      eng.poly([a, b, gb, ga], sloped ? wallTint(s) : wallTint({ kind: 'wire' }), { depthBias: 0.5 });
+    }
+  }
+}
+function drawTrack(runs) {
+  // the hill is a clean potential landscape: no component glyphs or name
+  // labels up here (they live on the flat circuit) — just the coloured track.
+  // `a` fades the whole track out as the hill sinks, so it doesn't end up
+  // stacked on top of the schematic it collapses onto.
+  const a = smooth(Math.min(1, hillAmt / 0.4));
+  if (a < 0.01) return;
+  const w = fade(WIRE, a);
+  for (const s of runs) {
+    if (s.kind === 'switch') {
+      // open switch = a gap in the circuit: dashed line across the potential cliff
+      eng.line(subdiv(s.pts[0], s.pts[1], 4), { color: w, width: 7, dash: s.drop > 0.15 ? [5, 6] : null });
+      continue;
+    }
+    if ((s.kind === 'res' || s.kind === 'cell') && s.pts.length === 4) {
+      // component colour only across the symbol's width — flat leads are wire
+      const col = fade(s.kind === 'res' ? resColor(s.label) : EMF_C, a);
+      eng.line(subdivAuto(s.pts[0], s.pts[1]), { color: w, width: 7 });
+      eng.line(subdivAuto(s.pts[1], s.pts[2]), { color: col, width: 8 });
+      eng.line(subdivAuto(s.pts[2], s.pts[3]), { color: w, width: 7 });
+      continue;
+    }
+    eng.line(subdivPathAuto(s.pts), { color: w, width: 7 });
+  }
+}
+function drawForce(runs) {
+  // one F arrow for the whole battery escalator, floating just outboard of it
+  const cells = runs.filter(r => r.kind === 'cell');
+  if (!cells.length) return;
+  const first = cells[0].pts[0], last = cells[cells.length - 1].pts[cells[cells.length - 1].pts.length - 1];
+  const dir = v3.norm(v3.sub(last, first));
+  // sit a third of the way up the escalator, clear of the battery height arrow at the top
+  const base = v3.add(v3.lerp(first, last, 0.32), [-0.55, 0.3, 0]);
+  eng.arrow(v3.add(base, v3.mul(dir, -0.75)), v3.add(base, v3.mul(dir, 0.75)), { color: FORCE, width: 7, label: 'F', labelFamily: SYM_FONT });
+}
+// One I arrow per side of the loop, each pushed the SAME distance outboard of
+// the rectangle so they read as a matched set going round, rather than as
+// annotations stuck to particular runs. Heights follow the potential of the
+// side they label: full V along the top, zero along the bottom, halfway up the
+// battery and halfway down the resistors.
+const I_OUT = 1.5;
+function drawCurrent(runs, k, C) {
+  if (k < 0.08) return;                          // no current, no I arrows
+  const V = C.Vbat, vBot = V * (1 - C.scale), len = 0.7 * (0.4 + 0.6 * k);
+  const sides = [
+    { c: [-W - I_OUT, yOf(V / 2), 0], dir: [0, 0, 1] },            // battery rail: charge climbs
+    { c: [0, yOf(V), zB + I_OUT], dir: [1, 0, 0] },                // top rail
+    { c: [W + I_OUT + (C.mode === 'parallel' ? PAR_DX : 0), yOf((V + vBot) / 2), 0], dir: [0, 0, -1] },  // resistor rail
+    { c: [0, yOf(0), zF - I_OUT], dir: [-1, 0, 0] }                // return rail
+  ];
+  for (const s of sides)
+    eng.arrow(v3.add(s.c, v3.mul(s.dir, -len)), v3.add(s.c, v3.mul(s.dir, len)),
+      // serif italic: a sans-serif capital I is indistinguishable from a bar
+      { color: CUR, width: 3 + 5 * k, label: 'I', labelFamily: SYM_FONT });
+}
+// double-headed height arrow: big value label + small grey name beneath it
+function heightArrow(p0, y0, y1, big, sub, dyBase, col) {
+  col = col || INK; dyBase = dyBase || 0;
+  const bottom = [p0[0], y0, p0[2]], top = [p0[0], y1, p0[2]], mid = [p0[0], (y0 + y1) / 2, p0[2]];
+  eng.arrow(mid, top, { color: col, width: 3 }); eng.arrow(mid, bottom, { color: col, width: 3 });
+  eng.line([[p0[0] - 0.25, y0, p0[2]], [p0[0] + 0.25, y0, p0[2]]], { color: col, width: 3 });
+  eng.line([[p0[0] - 0.25, y1, p0[2]], [p0[0] + 0.25, y1, p0[2]]], { color: col, width: 3 });
+  // push the label outboard in *screen* space (world-x sign flips with camera yaw)
+  const dx = eng.project(mid).x >= eng.project([0, mid[1], 0]).x ? 34 : -34;
+  // the value + its caption read as one two-line block centred on the arrow's
+  // midpoint, so the number sits level with the middle of the span it measures
+  eng.label(mid, big, { color: col, size: 19, weight: 700, family: SYM_FONT, dx, dy: dyBase + (sub ? -9 : 0) });
+  if (sub) eng.label(mid, sub, { color: '#64748b', size: 13, weight: 700, dx, dy: dyBase + 10 });
+}
+// one decimal, but never a bare '.0' — the battery arrow prints '3 V', so a
+// resistor dropping the same amount shouldn't print '3.0 V' beside it
+const fmtV = v => v.toFixed(1).replace(/\.0$/, '');
+function drawHeights(C) {
+  const g = C;
+  heightArrow([-W - 1.6, 0, zB], Y0, yOf(g.Vbat), g.Vbat.toFixed(0) + ' V', 'battery', 0, EMF_C);
+  let i = 0;
+  // In parallel every branch drops the SAME voltage, so one arrow per branch is
+  // just the same number printed twice. Label the outer branch only.
+  const resRuns = g.runs.filter(r => r.kind === 'res');
+  const shown = g.mode === 'parallel'
+    ? resRuns.slice().sort((a, b) => b.pts[0][0] - a.pts[0][0]).slice(0, 1)
+    : resRuns;
+  for (const s of shown) {
+    const first = s.pts[0], last = s.pts[s.pts.length - 1];
+    const y0 = Math.min(first[1], last[1]), y1 = Math.max(first[1], last[1]);
+    if (y1 - y0 < 0.06) { i++; continue; }
+    // outboard of the I arrow that already sits alongside this rail
+    const x = Math.max(first[0], last[0]) + I_OUT + 0.8, z = midZ(first, last);
+    heightArrow([x, 0, z], y0, y1, fmtV((y1 - y0) / H_PER_V) + ' V',
+      g.mode === 'parallel' ? 'across each branch' : 'I·' + s.label,
+      (i % 2) ? 20 : -30, resColor(s.label));
+    i++;
+  }
+  const sw = g.runs.find(r => r.kind === 'switch');
+  if (sw && !S.switchClosed && sw.drop > 0.3) {
+    const y1 = yOf(sw.drop);
+    heightArrow([-0.6, 0, zF - 1.3], Y0, y1, fmtV(sw.drop) + ' V', 'across switch', 0, POS);
+  }
+}
+
+/* ---------- flat "shadow" circuit ---------- */
+// In the flat schematic the drawing should read as a textbook circuit diagram:
+// one ink colour, one stroke weight, wires BROKEN at every component. Under the
+// hill (S.view === 'hill') the same geometry is a dimmed grey "shadow", so the
+// palette is view-dependent rather than baked in.
+// crossfades with the sink animation rather than snapping on S.view, so the
+// schematic darkens from "shadow under the hill" to full ink as the hill lands
+const flatness = () => 1 - hillAmt;
+const flatMode = () => flatness() > 0.5;
+const wireCol = () => mixHex(SHADOW, INK, flatness());
+const wireW = () => 4 - 0.5 * flatness();
+function componentFlat(a, b, kind, meta) {
+  if (kind === 'cell') {
+    // cell symbol: long(+) thin plate / short(−) thick plate, with the wire
+    // stopping at each plate instead of running straight through them.
+    // electrons travel a(−) → b(+)
+    const dir = v3.norm(v3.sub(b, a)), perp = v3.norm(v3.cross(dir, [0, 1, 0])), c = v3.lerp(a, b, 0.5);
+    const ink = wireCol(), w = wireW();
+    const pM = v3.add(c, v3.mul(dir, -0.14)), pP = v3.add(c, v3.mul(dir, 0.14));
+    eng.line(subdivAuto(a, pM), { color: ink, width: w });   // lead in, stops at the − plate
+    eng.line(subdivAuto(pP, b), { color: ink, width: w });   // lead out, starts at the + plate
+    eng.line([v3.add(pM, v3.mul(perp, -0.26)), v3.add(pM, v3.mul(perp, 0.26))], { color: ink, width: w * 2.4 });  // − short thick plate
+    eng.line([v3.add(pP, v3.mul(perp, -0.58)), v3.add(pP, v3.mul(perp, 0.58))], { color: ink, width: w });        // + long thin plate
+    // per-cell "+1 V" labels only in the flat schematic: on the hill the three
+    // escalator steps are visually obvious and the 3 V arrow gives the total
+    if (meta.label && S.labels && hillAmt < 0.5)
+      eng.label(c, meta.label, { color: EMF_C, size: 13, weight: 700, family: SYM_FONT, dy: -22, lift: 0.35 });
+    // mark the battery's outer terminals on the first/last cell — below the
+    // wire (dy +16), so they can't collide with the '+1 V' labels above it
+    if (meta.firstCell && S.terminals) eng.label(v3.add(c, v3.mul(dir, -0.62)), '−', { color: EMF_C, size: 18, weight: 700, dy: 16, lift: 0.35 });
+    if (meta.lastCell && S.terminals) eng.label(v3.add(c, v3.mul(dir, 0.62)), '+', { color: POS, size: 18, weight: 700, dy: 16, lift: 0.35 });
+  } else if (kind === 'res') {
+    const rc = mixHex(resColor(meta.label), INK, flatness());
+    const c = v3.lerp(a, b, 0.5), w = wireW();
+    if (meta.label && S.labels) eng.label(c, meta.label + ' = ' + meta.R + ' Ω', { color: resColor(meta.label), size: 16, weight: 700, family: SYM_FONT, dy: -26, lift: 0.35 });
+    if (S.oldResistor) { eng.line(zigzag(a, b, 6, 0.26), { color: rc, width: w }); return; }
+    const dir = v3.norm(v3.sub(b, a)), perp = v3.norm(v3.cross(dir, [0, 1, 0])), L = v3.len(v3.sub(b, a));
+    const f = resLead(a, b);
+    const ls = v3.add(a, v3.mul(dir, L * f)), le = v3.add(a, v3.mul(dir, L * (1 - f))), amp = 0.3;
+    eng.line(subdivAuto(a, ls), { color: rc, width: w }); eng.line(subdivAuto(le, b), { color: rc, width: w });
+    eng.poly([v3.add(ls, v3.mul(perp, amp)), v3.add(ls, v3.mul(perp, -amp)), v3.add(le, v3.mul(perp, -amp)), v3.add(le, v3.mul(perp, amp))],
+      '#ffffff', { stroke: rc, strokeWidth: w, depthBias: -0.3 });
+  } else if (kind === 'switch') {
+    const ink = wireCol(), w = wireW();
+    eng.sphere(a, 0.09, ink, { highlight: ink }); eng.sphere(b, 0.09, ink, { highlight: ink });
+    // lever swings up about the pivot at b, keeping its full length — driven by
+    // the switch's actual (eased) voltage drop, so it opens/closes smoothly
+    // rather than snapping, and never shortens
+    // closed = the lever lies flat on its contact, exactly as a schematic draws
+    // it; the two contact dots are what still identify it as a switch. (The
+    // steps that ask the learner to spot the switch leave it open, where the
+    // lever is unmistakable.)
+    const Vbat = S.cells;
+    const openFrac = Vbat > 0 ? Math.max(0, Math.min(1, meta.drop / Vbat)) : (S.switchClosed ? 0 : 1);
+    const dir = v3.norm(v3.sub(a, b)), L = v3.len(v3.sub(a, b)), ang = openFrac * 0.62;
+    // in the top-down flat view a vertical (y) lift foreshortens into nothing
+    // under a near-overhead camera, so swing the lever in-plane instead —
+    // perpendicular to the wire, "opening to the north" — rather than up
+    const swingAxis = S.view === 'flat' ? v3.norm(v3.cross(dir, [0, 1, 0])) : [0, 1, 0];
+    const lever = v3.add(v3.add(b, v3.mul(dir, L * Math.cos(ang))), v3.mul(swingAxis, L * Math.sin(ang)));
+    eng.line([b, lever], { color: ink, width: w * 1.3 });
+    // label sits off to the side the lever does NOT swing toward, and off the
+    // wire's own line entirely — so it collides with neither the opening arm
+    // nor the drifting electron dots (which ride the wire itself, right where
+    // a label centred on the midpoint used to sit)
+    const sidePerp = v3.norm(v3.cross(dir, [0, 1, 0]));
+    const labelAnchor = v3.add(v3.lerp(a, b, 0.5), v3.mul(sidePerp, -0.9));
+    if (S.labels) eng.label(labelAnchor, S.switchClosed ? 'switch' : 'switch (OPEN)',
+      { color: SWITCH_C, size: 14, weight: 700, dy: -6, lift: 0.35 });
+  } else eng.line(subdivAuto(a, b), { color: wireCol(), width: wireW() });
+}
+function drawFlatCircuit(runs, corners) {
+  for (const s of runs) {
+    const first = s.pts[0], last = s.pts[s.pts.length - 1];
+    const a = [first[0], SHY, first[2]], b = [last[0], SHY, last[2]];
+    componentFlat(a, b, s.kind, s);
+  }
+  if (corners) for (const p of corners)
+    eng.line([[p[0], p[1], p[2]], [p[0], SHY, p[2]]], { color: '#cbd5e1', width: 1.5, dash: [3, 4] });
+}
+
+/* ---------- guided tour ---------- */
+let Idisp = null;                   // eased display current; null = "snap to target"
+const tourPanel = document.getElementById('tour-panel');
+// 0 when the panel has collapsed to a bottom sheet (narrow screens)
+const panelW = () => tourPanel.offsetWidth < window.innerWidth * 0.8 ? tourPanel.offsetWidth : 0;
+let tourStep = 0;
+const tourAnswered = new Set();
+let tourActionPrev = false;
+
+/* ---------- the puzzle sequence ----------
+
+   Every beat is a problem the learner commits to an answer on BEFORE the page
+   says anything. Three rules held throughout, and they are the pattern the
+   other demos in this repo should copy:
+
+   1. NO RULE IS STATED BEFORE THE PUZZLE THAT WOULD LET YOU DERIVE IT. A step's
+      `body` sets the scene and asks; the rule only ever appears in `why[...]`
+      (the response to the answer you committed to) or in `reveal` (after it).
+      If a body starts explaining, it should have been a question instead.
+   2. EVERY ANSWER GETS A SPECIFIC RESPONSE. `why` is one entry per choice —
+      the right one says why it's right, each wrong one says what that answer
+      would have implied. No bare "correct / incorrect".
+   3. THE SIMULATION ADJUDICATES. Where the answer is something the circuit can
+      show, `adjudicate()` runs the circuit into the state that settles it, so
+      the verdict text is a caption on something the learner is watching happen.
+
+   Step kinds (a step may combine an action gate with exactly one puzzle):
+     question {prompt, choices, correct, why[]}   multiple choice
+     numeric  {prompt, answer, unit, why, wrongHint}
+     pick     {kind, prompt, why, wrongHint}      click the component
+     build    {prompt, hint, check(), why, diagnose()}  change the circuit, then Run it
+     control + requiresAction()                   hands over a new control
+     askFirst: true                               commit BEFORE the action runs
+
+   View policy: the tour opens flat (a 2D schematic is the whole cognitive load
+   a first beat can carry) and stays flat until step 12, where a puzzle finally
+   needs a height to reason about. Every step frames its own camera through
+   setCamera(), which eases rather than cuts; free orbit stays available in the
+   3D view as an affordance, but is never the way you find the right angle.  */
+
+// the spot-the-symbol steps run on the single-resistor layout: "click a
+// resistor" reads as a hunt for the right one if two are on screen
+const flatQuizEnter = () => { S.view = 'flat'; S.rmode = 'one'; S.switchClosed = true; S.showCurrent = false; S.flowArrows = false; setCamera('flat'); };
+
+/* ---------- pictorial multichoice art ----------
+   "Which way does it go?" is a question about a DIRECTION, so the options are
+   pictures of the two directions, not sentences naming terminals. Saying "out
+   of + , round the loop, back into −" does the beat's actual work for the
+   learner: mapping polarity onto a way round is the step. Both pictures are
+   the identical loop with the identical battery orientation — long plate left,
+   short plate right, + and − drawn oversized so they can be read at option
+   size. Only the arrowheads differ. */
+function svgLoopArrows(dir) {   // dir: +1 clockwise, −1 anticlockwise
+    const W_ = '#334155', A_ = '#6F2DA8';
+    const head = (x, y, deg) =>
+        `<path d="M-5.5,-4.6 L5.5,0 L-5.5,4.6 Z" fill="${A_}" transform="translate(${x},${y}) rotate(${deg})"/>`;
+    // one heading per side, flipped together by dir, so the loop always reads
+    // as one continuous circulation
+    const top = dir > 0 ? 0 : 180, bot = dir > 0 ? 180 : 0,
+          left = dir > 0 ? -90 : 90, right = dir > 0 ? 90 : -90;
+    return `<svg viewBox="0 0 120 104" xmlns="http://www.w3.org/2000/svg">
+      <g stroke="${W_}" stroke-width="2.6" fill="none" stroke-linecap="round">
+        <path d="M16 30 H52"/><path d="M68 30 H104"/>
+        <path d="M16 30 V88"/><path d="M104 30 V88"/>
+        <path d="M16 88 H48"/><path d="M72 88 H104"/>
+      </g>
+      <rect x="48" y="81" width="24" height="14" rx="2" fill="#fff" stroke="${W_}" stroke-width="2.6"/>
+      <path d="M52 17 V43" stroke="${W_}" stroke-width="2.6" stroke-linecap="round"/>
+      <path d="M68 23 V37" stroke="${W_}" stroke-width="6" stroke-linecap="round"/>
+      <text x="38" y="22" text-anchor="middle" font-family="Georgia, serif" font-size="21" font-weight="700" fill="#0f172a">+</text>
+      <text x="82" y="22" text-anchor="middle" font-family="Georgia, serif" font-size="21" font-weight="700" fill="#0f172a">−</text>
+      ${head(28, 30, top)}${head(92, 30, top)}
+      ${head(16, 59, left)}${head(104, 59, right)}
+      ${head(32, 88, bot)}${head(88, 88, bot)}
+    </svg>`;
+}
+
+const tourSteps = [
+    {
+        title: 'Here\'s what we\'ll build up to.',
+        body: 'Charge climbing the battery, flowing round the loop, dropping through the resistors. First, the basics.',
+        onEnter() { S.view = 'hill'; S.rmode = 'parallel'; S.switchClosed = true; S.labels = true; S.terminals = true; S.charges = true; S.showCurrent = true; setCamera('hill'); }
+    },
+    {
+        title: 'Three parts, one loop.',
+        body: 'A circuit, seen from directly above. Three things break into the wire; the rest is just wire.',
+        pick: {
+            kind: 'res',
+            prompt: 'One of them is the <b>resistor</b>. Click it.',
+            why: 'That box is a resistor — a deliberately poor stretch of conductor. What it does to the loop is the thing this whole demo is going to work out.',
+            wrongHint: 'Not that one. Two of the three symbols are made of separate plates or a hinge; the resistor is a single unbroken box sitting in the wire.'
+        },
+        // switch left open through the three spot-the-symbol steps: an open
+        // lever is unmistakable, a closed one is just a line between two dots
+        onEnter() { flatQuizEnter(); S.labels = false; S.terminals = false; S.charges = false; S.switchClosed = false; }
+    },
+    {
+        title: 'Spot the battery.',
+        body: 'One symbol in this loop is a stack of plate pairs. That shape is a picture of the object it was named after.',
+        figure: {
+            src: 'img/voltaic-pile.jpg',
+            alt: 'A voltaic pile: a tall glass-columned stack of alternating metal discs on a wooden base.',
+            caption: 'Volta\'s <b>pile</b> (c. 1805) — a literal stack of cells.',
+            credit: 'Photo: Luigi Chiesa, CC BY 3.0, via Wikimedia Commons.'
+        },
+        pick: {
+            kind: 'cell',
+            prompt: 'Click the <b>battery</b>.',
+            why: 'Three pairs of plates, so three cells stacked in a row — and stacked cells add their voltages, which is why this one is a 3 V battery and not a 1 V one.',
+            wrongHint: 'Not that one — look for the repeated pairs of plates, one long and one short in each pair, breaking the wire.'
+        },
+        onEnter() { flatQuizEnter(); S.switchClosed = false; }
+    },
+    {
+        title: 'Spot the switch.',
+        body: 'The third symbol is drawn hinged at a dot, swung away from its contact.',
+        pick: {
+            kind: 'switch',
+            prompt: 'Click the <b>switch</b>.',
+            why: 'Drawn open, as it is here, there is a visible gap in the loop. Whether that gap matters is the next thing to find out.',
+            wrongHint: 'Not that one — the switch is a short lever pinned at one end, with a gap between its tip and the contact.'
+        },
+        onEnter() { flatQuizEnter(); S.switchClosed = false; }
+    },
+    {
+        title: 'Positive or negative?',
+        highlight: 'cell',      // still talking about the battery — keep it lit
+        body: 'Zoom in on one cell of the battery: one plate in the pair is drawn long, one short.',
+        // the plates at render size are too small to judge by eye, and the
+        // camera rig has no notion of framing a sub-component — so instead of
+        // an actual camera zoom, an inset callout enlarges just one cell
+        cellInset: true,
+        question: {
+            prompt: 'Which plate is the positive (+) terminal?',
+            choices: ['The long plate', 'The short plate'],
+            correct: 0,
+            why: [
+                'Long plate = +, short plate = −. It is pure convention, but it is the convention every schematic you will ever read uses — so the terminals are now labelled on the diagram.',
+                'The other way round: the <i>long</i> plate is +. Worth burning in now, because in a moment which way current runs will depend on telling these two apart at a glance.'
+            ]
+        },
+        adjudicate() { S.terminals = true; },
+        onEnter() { flatQuizEnter(); S.terminals = false; }
+    },
+    {
+        title: 'Which way does it go?',
+        body: 'Nothing is moving yet — the switch is open. Close it, and the diagram will show you which way charge runs.',
+        control: { type: 'switch' },
+        requiresAction: () => S.switchClosed,
+        actionHint: 'Click the switch on the diagram to close it',
+        askFirst: true,
+        question: {
+            prompt: 'Commit first: which way round the loop will the arrows point?',
+            // pictures, not sentences — see svgLoopArrows. Same battery, same
+            // polarity marks in both; only the arrowheads differ.
+            pictorial: true,
+            choices: [svgLoopArrows(-1), svgLoopArrows(1)],
+            // the only place the answer is ever spelled out in words
+            alts: ['Arrows running out of the + plate, round the loop, back into −',
+                   'Arrows running out of the − plate, round the loop, back into +'],
+            correct: 0,
+            why: [
+                'Close the switch and watch: the arrows leave the + terminal, run the long way round, and return to −. That direction has a name — <b>conventional current</b> — and it is defined as the way <i>positive</i> charge would flow.',
+                'Close the switch and watch — the arrows go the other way, out of + and back into −. That is <b>conventional current</b>: the direction a <i>positive</i> charge would move. Hold on to your instinct though; it is about to be half-right.'
+            ]
+        },
+        onEnter() { flatQuizEnter(); S.labels = true; S.terminals = true; S.showCurrent = true; S.flowArrows = true; S.switchClosed = false; }
+    },
+    {
+        title: 'But what is actually moving?',
+        body: 'The things that physically move in a copper wire are electrons, and an electron\'s charge is <i>negative</i>.',
+        question: {
+            prompt: 'So which way do the electrons drift?',
+            choices: ['The same way as the current arrows', 'The opposite way to the current arrows'],
+            correct: 1,
+            why: [
+                'The other way. A negative charge is pushed the opposite way to a positive one in the same field — flip the carrier below and you can watch them run backwards against the arrows.',
+                'Opposite. Flip the carrier control below and watch them drift backwards against the arrows. Franklin fixed the sign of charge a century before anyone found the electron, and guessed wrong; the convention was too entrenched to change.'
+            ]
+        },
+        control: { type: 'carrier' },
+        adjudicate() { S.charges = true; S.flowArrows = false; },
+        reveal: 'Either description gets the physics right. From here on the tour draws <b>conventional current</b>, because every formula you will meet is written for it.',
+        onEnter() { flatQuizEnter(); S.charges = false; S.showCurrent = true; S.flowArrows = true; }
+    },
+    {
+        title: 'Break it.',
+        body: 'The switch is closed and current is running.',
+        askFirst: true,
+        question: {
+            prompt: 'Predict: when you open the switch, what stops?',
+            choices: [
+                'Everything, everywhere, at once',
+                'Only the wire past the switch — the rest keeps flowing',
+                'It drains away gradually, like a tank emptying'
+            ],
+            correct: 0,
+            why: [
+                'Open it and watch: every arrow in the loop dies together. A loop is all-or-nothing — charge cannot pile up anywhere, so if it cannot get round, it cannot go at all.',
+                'Open it and watch every arrow die together, not just the ones past the gap. Charge would have to pile up somewhere to keep the rest flowing, and it does not.',
+                'Open it and watch — there is nothing to drain. Every arrow stops together, because the loop is all-or-nothing.'
+            ]
+        },
+        control: { type: 'switch' },
+        requiresAction: () => !S.switchClosed,
+        actionHint: 'Now click the switch on the diagram to open it',
+        onEnter() { flatQuizEnter(); S.showCurrent = true; S.flowArrows = true; S.charges = false; S.switchClosed = true; }
+    },
+    {
+        title: 'Close it again.',
+        body: 'The gap is still there. Close it and watch the arrows come back.',
+        control: { type: 'switch' },
+        requiresAction: () => S.switchClosed,
+        actionHint: 'Click the switch on the diagram to close it',
+        askFirst: true,
+        question: {
+            prompt: 'The instant you close it, current...',
+            choices: ['flows immediately, in the same direction as before', 'takes a moment to build up from zero', 'flows in the reverse direction'],
+            correct: 0,
+            why: [
+                'Straight back to full, same direction. Nothing was stored and nothing had to restart — the charges were sitting in the wire the whole time, waiting for a complete loop.',
+                'It comes straight back to full. There is nothing to build up: the charges never left the wire, they just had nowhere to go.',
+                'Same direction as before. Nothing about the battery changed while the switch was open — only whether the loop was complete.'
+            ]
+        },
+        onEnter() { S.view = 'flat'; S.rmode = 'series'; S.switchClosed = false; setCamera('flat'); }
+    },
+    {
+        title: 'Two resistors, one loop.',
+        body: 'A second resistor has joined the circuit.',
+        question: {
+            prompt: 'How many different routes can a charge take from the battery back to the battery?',
+            choices: ['Just one', 'Two, which rejoin later'],
+            correct: 0,
+            why: [
+                'One route, and it runs through both resistors on the way. Wiring like this — everything strung along a single loop — is called <b>series</b>.',
+                'Trace it with your eye: the wire never splits. Every charge goes through R₁ <i>and</i> R₂. That is <b>series</b> wiring.'
+            ]
+        },
+        onEnter() { S.view = 'flat'; S.rmode = 'series'; S.switchClosed = true; setCamera('flat'); }
+    },
+    {
+        title: 'Your turn: build a fork.',
+        body: 'You now have a <b>Wiring</b> control. Series is what is on screen: R₁ then R₂, one after the other.',
+        control: { type: 'rmode' },
+        build: {
+            prompt: 'Rewire the circuit so that a charge leaving the battery has a <b>choice of two routes</b> — one through R₁, one through R₂ — and current is actually flowing. Then run it.',
+            hint: 'Use the Wiring control, and check the switch.',
+            check: () => S.rmode === 'parallel' && S.switchClosed,
+            why: 'That is <b>parallel</b>: two branches with the same two endpoints, so each resistor gets its own route. Notice both branches sit at the same two heights — but hold that thought.',
+            diagnose() {
+                if (!S.switchClosed) return 'The wiring is one thing, but nothing is flowing — there is still a gap in the loop. Close the switch and run it again.';
+                if (S.rmode === 'series') return 'Still one route. In <b>Series</b> a charge meets R₁ and then R₂; it never gets to choose. You want the wire to split and rejoin.';
+                return 'That drops R₂ out of the circuit entirely — one resistor, one route. You need <i>both</i> resistors, each on its own branch.';
+            }
+        },
+        onEnter() { S.view = 'flat'; S.rmode = 'series'; S.switchClosed = true; setCamera('flat'); }
+    },
+    {
+        title: 'Nothing gets lost at the fork.',
+        body: 'Charge cannot pile up at a junction — there is nowhere in a wire to put it.',
+        question: {
+            prompt: 'If 3 A flows into the fork and 1 A comes out of the top branch, how much comes out of the bottom branch?',
+            choices: ['1 A', '2 A', '3 A'],
+            correct: 1,
+            why: [
+                'The branches would only be equal if the resistors were. Whatever arrives has to leave: 3 in, 1 out the top, so 2 out the bottom.',
+                'In = out, always, at every junction. 3 in, 1 out the top, 2 out the bottom. That is <b>Kirchhoff\'s current law</b>, and you just derived it from "charge cannot pile up".',
+                'That would mean 4 A leaving a junction 3 A went into. The two branches have to <i>share</i> what arrives, not each get all of it.'
+            ]
+        },
+        onEnter() { S.view = 'flat'; S.rmode = 'parallel'; S.switchClosed = true; setCamera('flat'); }
+    },
+    {
+        title: 'What is the battery for?',
+        body: 'The flat diagram is about to run out of room. Commit to an answer, then press <b>3D</b> and the diagram will stand up: height will stand for voltage.',
+        control: { type: 'view' },
+        requiresAction: () => S.view === 'hill',
+        actionHint: 'Press 3D',
+        askFirst: true,
+        question: {
+            prompt: 'What does the battery do to a charge that passes through it?',
+            choices: ['Creates the charge', 'Raises its potential energy', 'Speeds it up, and nothing else'],
+            correct: 1,
+            why: [
+                'The charges were already in the copper before the battery was connected — you saw them sitting there with the switch open. Press 3D: the battery <i>lifts</i> them, like a ski lift, rather than making them.',
+                'Press 3D and watch the loop stand up: the battery is a ski lift. It raises each charge to 3 V — 3 joules per coulomb — and everything after it is the ride back down.',
+                'Speed is not what the height shows. Press 3D: the battery lifts each charge, the way a ski lift lifts a skier. What it stores is <i>position</i>, not motion.'
+            ]
+        },
+        onEnter() { S.view = 'flat'; S.rmode = 'one'; S.switchClosed = true; setCamera('flat'); }
+    },
+    {
+        title: 'And back down again.',
+        body: 'A charge that goes all the way round ends up exactly where it started — same height, so the same energy it had before.',
+        question: {
+            prompt: 'So where does the energy the battery gave it end up?',
+            choices: ['Stored in the wire', 'Heating the resistor', 'Destroyed at the switch'],
+            correct: 1,
+            why: [
+                'Look at where the height is actually lost: the wire is flat everywhere. The only drop on the way round is the ramp through the resistor.',
+                'The one place the height falls is the resistor\'s ramp, and it goes out as heat — charges colliding their way through. Over one lap, <b>what the battery puts in, the resistor takes out</b>. That is why a laptop charger gets warm.',
+                'The switch is flat too — no drop across it while it is closed. Follow the height: the only descent is the resistor.'
+            ]
+        },
+        onEnter() { S.view = 'hill'; S.rmode = 'one'; S.switchClosed = true; }
+    },
+    {
+        title: 'Find the fault.',
+        body: 'Open the switch again and look at the shape of the landscape, not at the switch.',
+        control: { type: 'switch' },
+        requiresAction: () => !S.switchClosed,
+        actionHint: 'Click the switch on the diagram to open it',
+        afterAction: 'The resistor\'s ramp has flattened out, and the whole 3 V has moved somewhere else — it is now a single vertical cliff.',
+        pick: {
+            kind: 'switch',
+            prompt: 'Click the component the cliff is standing on.',
+            why: 'With no current, the resistor drops nothing, and the full 3 V of the battery appears across the break instead. <b>A full-voltage cliff across a component is what a break looks like</b> — which is exactly how you find one in a real circuit with a voltmeter.',
+            wrongHint: 'Not that one. Follow the height round the loop and find the one place it falls off a cliff instead of down a ramp.'
+        },
+        onEnter() { S.view = 'hill'; S.rmode = 'one'; S.switchClosed = true; }
+    },
+    {
+        title: 'Add the second resistor back.',
+        body: 'R₁ = 6 Ω and R₂ = 12 Ω, back in <b>series</b> — one route, through both.',
+        numeric: {
+            prompt: 'What total resistance does the battery see?',
+            answer: 18, unit: 'Ω',
+            why: 'A resistor is a rough stretch of road, and in series the charge crosses both stretches one after the other — so the roughness adds: <b>R = R₁ + R₂</b>.',
+            wrongHint: 'One route, both resistors, one after the other. What would you do with 6 and 12 to get the length of the whole trip?'
+        },
+        adjudicate() { S.rmode = 'series'; },
+        onEnter() { S.view = 'hill'; S.rmode = 'one'; S.switchClosed = true; }
+    },
+    {
+        title: 'Two checkouts.',
+        body: 'Forget circuits for one screen. A supermarket has one checkout, and a queue. Open a <b>second checkout beside it</b>.',
+        question: {
+            prompt: 'How many shoppers get through per minute now?',
+            choices: ['Twice as many', 'Half as many', 'Exactly the same'],
+            correct: 0,
+            why: [
+                'Two lanes, twice the rate — and the circuit does the same thing. Watch: R₁ and R₂ side by side, and the current goes <i>up</i>.',
+                'A second lane beside the first slows nobody down — it is another way out, not another queue to stand in.',
+                'The second lane is not decoration; shoppers will use it. Two lanes side by side get twice as many people out.'
+            ]
+        },
+        adjudicate() { S.rmode = 'parallel'; },
+        onEnter() { S.view = 'hill'; S.rmode = 'one'; S.switchClosed = true; }
+    },
+    {
+        title: 'Now put them in a row.',
+        body: 'Same two checkouts — but now the second is <b>after</b> the first, and every shopper must clear both.',
+        question: {
+            prompt: 'Now how many shoppers get through per minute?',
+            choices: ['Twice as many', 'Half as many', 'Exactly the same'],
+            correct: 1,
+            why: [
+                'Not this time. Nobody skips the second desk, so nobody gets out faster — queueing twice takes twice as long.',
+                'Everyone queues twice, so each shopper takes twice as long and the rate halves. Watch the circuit do it: in series the current drops.',
+                'The second desk is not free — every shopper has to clear it as well, which doubles the time each one takes.'
+            ]
+        },
+        adjudicate() { S.rmode = 'series'; },
+        reveal: 'So the two wirings do opposite things: <b>end to end, the resistances add. Side by side, the rates add.</b>',
+        onEnter() { S.view = 'hill'; S.rmode = 'one'; S.switchClosed = true; }
+    },
+    {
+        title: 'Put a number on parallel.',
+        body: 'Series gave 6 + 12 = 18 Ω. Parallel adds the <i>rates</i> instead — and a rate is 1/R.',
+        numeric: {
+            prompt: 'So what is 6 Ω in parallel with 12 Ω?',
+            answer: 4, unit: 'Ω',
+            why: '1/6 + 1/12 = 1/4, so R = 4 Ω. Below <i>either</i> resistor on its own, and a long way below the 18 Ω the same two parts gave in series. Adding a parallel resistor always makes the total smaller.',
+            wrongHint: 'Add the rates first: 1/6 + 1/12 = 3/12. That is the total rate — now flip it back over to get a resistance.'
+        },
+        adjudicate() { S.rmode = 'parallel'; },
+        onEnter() { S.view = 'hill'; S.rmode = 'series'; S.switchClosed = true; }
+    },
+    {
+        title: 'Final build: maximum current.',
+        body: 'Same 3 V battery, same two resistors, and all three controls are yours.',
+        build: {
+            prompt: 'Wire it so the battery delivers the <b>largest current it can</b> with both resistors in the circuit — then run it.',
+            hint: 'You worked out all three totals: 6 Ω, 18 Ω and 4 Ω. Which one gives the biggest I = V/R?',
+            check: () => S.rmode === 'parallel' && S.switchClosed,
+            why: '4 Ω, so I = 3/4 = <b>0.75 A</b> — bigger than the 0.5 A one resistor gave, and 4½ times the 0.167 A of series. Look at the landscape: both branches drop the same full 3 V, and the current splits between them.',
+            diagnose() {
+                if (!S.switchClosed) return 'Zero current — the loop is open. Whatever the wiring, nothing flows through a gap.';
+                if (S.rmode === 'series') return 'Series is 18 Ω, so I = 3/18 = 0.167 A. That is the <i>smallest</i> current of the three, not the largest — series stacks resistance up.';
+                return 'One resistor is 6 Ω, giving 0.5 A. Better than series, but you were told to use both — and there is a way of using both that beats 6 Ω.';
+            }
+        },
+        onEnter() { S.view = 'hill'; S.rmode = 'series'; S.switchClosed = false; }
+    },
+    {
+        title: 'Say it back.',
+        body: 'Everything on this screen came out of the puzzles you just did. One statement below gets both wirings right.',
+        question: {
+            prompt: 'Which one is it?',
+            choices: [
+                'Series: current is shared, voltage splits. Parallel: voltage is shared, current splits.',
+                'Series: voltage is shared, current splits. Parallel: current is shared, voltage splits.',
+                'In both, current and voltage are shared equally between the components.'
+            ],
+            correct: 0,
+            why: [
+                'That is the whole thing. One loop means every component passes the same current and the 3 V is divided between them; two branches means every branch gets the same 3 V and the current is divided between them — which is why the parallel total resistance came out smaller.',
+                'Swapped. One loop has nowhere for current to split, so it is the <i>current</i> that is common in series; the fork you built is where current splits, and both its branches sit between the same two heights, so it is the <i>voltage</i> that is common there.',
+                'Neither wiring shares both. In each one, exactly one of the two quantities is common to the components and the other is divided up — and which is which is what tells series and parallel apart.'
+            ]
+        },
+        reveal: 'And one relation ties them together: <b>I = V / R</b>. You used it every time you turned a resistance into a current.',
+        onEnter() { S.view = 'hill'; S.rmode = 'parallel'; S.switchClosed = true; }
+    }
+];
+tourSteps.forEach((s, i) => { s.index = i; });
+
+/* Puzzle bookkeeping. A step is a puzzle if it asks something that can be got
+   wrong; the progress rail counts those, not steps, because "3 of 18 solved"
+   is the thing a learner is actually tracking. */
+const isPuzzle = s => !!(s.question || s.pick || s.numeric || s.build);
+const puzzles = tourSteps.filter(isPuzzle);
+puzzles.forEach((s, i) => { s.pz = i; });
+const N_PUZZLES = puzzles.length;
+tourSteps.forEach((s, i) => {
+    s.label = isPuzzle(s) ? `Puzzle ${s.pz + 1} of ${N_PUZZLES}` : `Step ${i + 1} of ${tourSteps.length}`;
+});
+
+/* ---------- gates ----------
+   A step can hold an action (use a control) and a puzzle. `askFirst` says the
+   puzzle is a PREDICTION: it must be committed before the action is allowed to
+   settle it. Otherwise the control comes first and the puzzle is about what
+   just happened. Only one of the two orders is ever live at a time. */
+function gatesFor(s) {
+    const answered = tourAnswered.has(s.index);
+    const actionDue = !!(s.requiresAction && !s.requiresAction());
+    const puzzleDue = !answered && isPuzzle(s);
+    const first = s.askFirst ? 'puzzle' : 'action';
+    const needsPuzzle = puzzleDue && (first === 'puzzle' || !actionDue);
+    const needsAction = actionDue && (first === 'action' || !puzzleDue);
+    return { answered, needsPuzzle, needsAction, actionDue, blocked: puzzleDue || actionDue };
+}
+
+function primaryLabel(s) {
+    if (s.reveal && !tourAnswered.has('reveal:' + tourStep)) return 'Reveal';
+    return tourStep === tourSteps.length - 1 ? 'Done' : 'Continue';
+}
+
+/* ---------- puzzle rendering ----------
+   Solved puzzles are not torn off the screen: the choices stay, the committed
+   one is marked, and the verdict sits under it. What you picked and why it was
+   right are the same object. */
+const picked = {};       // step index -> the choice index committed to last
+const ruledOut = {};     // step index -> Set of wrong choices already tried
+
+const verdict = (kind, html) => `<div class="verdict ${kind}">${html}</div>`;
+
+function renderQuestion(q, solved) {
+    // the shared choice classes: the right answer greens, the one you ruled
+    // out (if you took a wrong turn on the way) stays struck through
+    const mark = i => !solved ? '' : (i === q.correct ? ' correct-pick' : ((ruledOut[tourStep] || new Set()).has(i) ? ' ruled-out' : ''));
+    return `<div class="question" id="stepQuestion">
+        <p class="q-prompt">${q.prompt}</p>
+        <div class="q-choices${q.pictorial ? ' pics' : ''}">${q.choices.map((c, i) =>
+            `<button class="q-choice${mark(i)}"${solved ? ' disabled' : ''}${q.alts ? ` aria-label="${q.alts[i]}"` : ''} onclick="tourAnswerQuestion(${i})">${c}</button>`).join('')}</div>
+        <div id="qFeedback">${solved ? verdict('ok', q.why[q.correct]) : ''}</div>
+    </div>`;
+}
+
+function renderNumeric(q, solved) {
+    if (solved) return `<div class="question"><p class="q-prompt">${q.prompt}</p>
+        <div class="num-row"><span class="num-given">${q.answer} ${q.unit || ''}</span></div>
+        ${verdict('ok', q.why)}</div>`;
+    return `<div class="question" id="stepQuestion">
+        <p class="q-prompt">${q.prompt}</p>
+        <div class="num-row">
+            <input id="numAnswer" type="text" inputmode="decimal" autocomplete="off" placeholder="?"
+                   onkeydown="if (event.key === 'Enter') tourCheckNumeric()">
+            ${q.unit ? `<span class="num-unit">${q.unit}</span>` : ''}
+            <button class="nav-btn control-btn" onclick="tourCheckNumeric()">Check</button>
+        </div>
+        <div id="qFeedback"></div>
+    </div>`;
+}
+
+function renderPick(p, solved) {
+    return `<div class="question" id="stepQuestion">
+        <p class="q-prompt">${p.prompt}</p>
+        ${solved ? verdict('ok', p.why) : '<p class="pick-hint">Click it on the diagram</p>'}
+        <div id="qFeedback"></div>
+    </div>`;
+}
+
+// A build puzzle commits with "Run it": the learner arranges the circuit with
+// the controls, and the SIMULATION is the marker. A wrong build is not blocked
+// — it runs, and the diagnosis names what that particular circuit did.
+function renderBuild(b, solved) {
+    return `<div class="question build" id="stepQuestion">
+        <p class="q-prompt">${b.prompt}</p>
+        ${solved ? verdict('ok', b.why)
+                 : `<p class="pick-hint">${b.hint}</p>
+                    <button class="nav-btn control-btn run-btn" onclick="tourRunBuild()">Run it ▸</button>
+                    <div id="qFeedback"></div>`}
+    </div>`;
+}
+
+// Controls are introduced one at a time and then stay: `unlockedControls` is
+// everything any step up to the current one has introduced, in the order they
+// appeared. The tray is rebuilt from it on every render, so stepping backwards
+// through the tour hides controls again rather than leaving orphans behind.
+// Segmented controls need naming — "2D / 3D" doesn't say what it switches. The
+// switch button already says "Open switch" on its face, so it gets no label.
+const CTRL_NAME = { switch: '', view: 'View', rmode: 'Wiring', carrier: 'Carrier' };
+function unlockedControls() {
+    const seen = [];
+    for (let i = 0; i <= tourStep; i++) {
+        const c = tourSteps[i].control;
+        if (c && !seen.includes(c.type)) seen.push(c.type);
+    }
+    return seen;
+}
+function renderTray() {
+    const types = unlockedControls();
+    if (!types.length) return '';
+    const s = tourSteps[tourStep];
+    const g = gatesFor(s);
+    // pulse the control this step is waiting on — whether it is gating an
+    // action or is the tool a build puzzle has to be solved with
+    const isNew = t => !!(s.control && s.control.type === t && (g.actionDue || (s.build && !g.answered)));
+    return `<div class="control-tray">${types.map(t =>
+        `<div class="ctrl-row">${CTRL_NAME[t] ? `<span class="ctrl-name">${CTRL_NAME[t]}</span>` : ''}
+         <div class="${isNew(t) ? 'ctrl-new' : ''}">${renderControl({ type: t })}</div></div>`).join('')}</div>`;
+}
+function renderControl(c) {
+    if (c.type === 'view') {
+        const opts = [['flat', '2D'], ['hill', '3D']];
+        return `<div class="inline-control seg">
+            ${opts.map(([v, l]) => `<button class="seg-btn${S.view === v ? ' active' : ''}" onclick="tourSetView('${v}')">${l}</button>`).join('')}
+        </div>`;
+    }
+    // The switch is thrown by clicking the arm on the diagram. This button is a
+    // deliberately quiet fallback — two steps cannot be passed without a toggle,
+    // so a learner who never tries clicking the switch must not be stranded.
+    if (c.type === 'switch') {
+        return `<div class="inline-control">
+            <button class="nav-btn control-btn demoted" onclick="tourToggleSwitch()">⏻ ${S.switchClosed ? 'Open switch' : 'Close switch'}</button>
+        </div>`;
+    }
+    // Which carrier the loop is drawn with. Exclusive on purpose: seeing the
+    // two side by side is confusing, but flipping between them makes the
+    // reversal impossible to miss.
+    if (c.type === 'carrier') {
+        const opts = [['pos', 'Conventional'], ['neg', 'Electrons']];
+        return `<div class="inline-control seg">
+            ${opts.map(([v, l]) => `<button class="seg-btn${(S.charges ? 'neg' : 'pos') === v ? ' active' : ''}" onclick="tourSetCarrier('${v}')">${l}</button>`).join('')}
+        </div>`;
+    }
+    if (c.type === 'rmode') {
+        const opts = [['one', 'One'], ['series', 'Series'], ['parallel', 'Parallel']];
+        return `<div class="inline-control seg">
+            ${opts.map(([v, l]) => `<button class="seg-btn${S.rmode === v ? ' active' : ''}" onclick="tourSetRmode('${v}')">${l}</button>`).join('')}
+        </div>`;
+    }
+    return '';
+}
+
+// One segment per puzzle: filled once solved, outlined while you are on it.
+// It is a count of problems, not a fraction of a document — the learner's
+// question is "how many left", not "how far down the page am I".
+function renderRail() {
+    const s = tourSteps[tourStep];
+    return `<div class="puzzle-rail" title="${[...tourAnswered].filter(k => typeof k === 'number').length} of ${N_PUZZLES} solved">${
+        puzzles.map(p => {
+            const cls = tourAnswered.has(p.index) ? 'done' : (p === s ? 'now' : '');
+            return `<i class="${cls}"></i>`;
+        }).join('')}</div>`;
+}
+
+function renderTourPanel() {
+    const s = tourSteps[tourStep];
+    const g = gatesFor(s);
+    const revealed = tourAnswered.has('reveal:' + tourStep);
+    const needsReveal = !g.blocked && !!(s.reveal && !revealed);
+
+    let html = `<h2>${s.title}</h2><p>${s.body}</p>`;
+    if (s.figure) html += `<figure><img src="${s.figure.src}" alt="${s.figure.alt}"><figcaption>${s.figure.caption}${s.figure.credit ? `<br><small>${s.figure.credit}</small>` : ''}</figcaption></figure>`;
+    // A prediction step shows its question first and the action hint after it;
+    // an observation step shows the hint first and the question once it's done.
+    const hint = (g.needsAction && s.actionHint) ? `<p class="pick-hint">${s.actionHint}</p>` : '';
+    if (!s.askFirst) html += hint;
+    if (s.afterAction) html += `<div class="reveal${g.actionDue ? '' : ' shown'}">${s.afterAction}</div>`;
+    // The puzzle block stays on screen once solved, with the committed answer
+    // marked and the verdict under it — nothing the learner earned disappears.
+    if (!g.needsAction || s.askFirst) {
+        const solved = g.answered;
+        if (s.question) html += renderQuestion(s.question, solved);
+        else if (s.numeric) html += renderNumeric(s.numeric, solved);
+        else if (s.pick) html += renderPick(s.pick, solved);
+        else if (s.build) html += renderBuild(s.build, solved);
+    }
+    if (s.askFirst) html += hint;
+    if (s.reveal && !g.blocked) html += `<div class="reveal${revealed ? ' shown' : ''}">${s.reveal}</div>`;
+    // The step's own forward action lives in the text flow, right where the
+    // reading ends ("Continue" / "Reveal"); the header rail is pure navigation.
+    // While a step is still waiting on the learner, the puzzle IS the control —
+    // a greyed-out duplicate button next to it is just more to look at.
+    const label = primaryLabel(s);
+    const last = tourStep === tourSteps.length - 1;
+    if (!g.blocked) html += `<button class="nav-btn continue-btn${needsReveal ? ' reveal-mode' : ''}" onclick="tourPrimary()" ${last && !needsReveal ? 'disabled' : ''}>${label}</button>`;
+
+    tourPanel.innerHTML = `<div class="panel-head">
+        <div class="head-row">
+            <button class="foot-btn" onclick="tourNav(-1)" ${tourStep === 0 ? 'disabled' : ''}>‹ Prev</button>
+            <div class="step-label">${s.label}</div>
+            <button class="foot-btn" onclick="tourNav(1)" ${g.blocked || last ? 'disabled' : ''}>Next ›</button>
+        </div>
+        ${renderRail()}
+    </div>
+    <div class="panel-scroll">${html}</div>
+    ${renderTray()}`;
+    tourActionPrev = g.actionDue;
+}
+
+// Only called on an actual step transition — onEnter sets initial conditions
+// for the step, so it must NOT re-run on every re-render (that would stomp
+// on the user's own switch/rmode changes made while already on the step).
+function enterStep(i) {
+    tourStep = i;
+    wrongFlash = null; correctGlow = 0; pickHover = null; canvas.style.cursor = '';
+    // Conventional-current arrows are the default carrier everywhere: in the 3D
+    // hill view they climb the battery and slide down the resistor, which is the
+    // story the height landscape tells. Electrons run the other way, so they'd
+    // be seen going UPHILL through the battery — only the steps that are
+    // explicitly about electrons turn them on.
+    S.charges = false; S.flowArrows = true; S.showCurrent = true;
+    tourSteps[i].onEnter();
+    // Start each step settled at its own current. Otherwise a step that opens
+    // with the switch OPEN inherits the previous step's current and has to ease
+    // it down to zero — so the I arrows flash on for a moment before vanishing.
+    Idisp = null;
+    renderTourPanel();
+}
+
+// Committing to an answer is what earns the payoff, so the sim moves the
+// moment it happens: `adjudicate` puts the circuit into the state that settles
+// the question, and the verdict text is read as a caption on that. Nothing
+// auto-advances any more — every answer now has something specific to read.
+function answerStep() {
+    const s = tourSteps[tourStep];
+    tourAnswered.add(tourStep);
+    if (s.adjudicate) s.adjudicate();
+}
+
+function showWrong(html, el) {
+    const fb = document.getElementById('qFeedback');
+    if (fb) fb.innerHTML = verdict('no', html);
+    if (el) { el.classList.add('wrong-pick'); setTimeout(() => el.classList.remove('wrong-pick'), 350); }
+}
+
+window.tourAnswerQuestion = function (i) {
+    const q = tourSteps[tourStep].question;
+    picked[tourStep] = i;
+    if (i === q.correct) { answerStep(); renderTourPanel(); return; }
+    (ruledOut[tourStep] = ruledOut[tourStep] || new Set()).add(i);
+    // A wrong answer gets its OWN response — what picking that would have
+    // meant — not a generic retry nag.
+    showWrong(q.why[i], document.querySelectorAll('.q-choice')[i]);
+};
+
+window.tourCheckNumeric = function () {
+    const q = tourSteps[tourStep].numeric;
+    const el = document.getElementById('numAnswer');
+    const v = parseFloat(el.value.replace(/[^0-9.\-]/g, ''));
+    if (isFinite(v) && Math.abs(v - q.answer) <= (q.tolerance === undefined ? 0.05 : q.tolerance)) {
+        answerStep(); renderTourPanel(); return;
+    }
+    showWrong(q.wrongHint, el);
+};
+
+// The build puzzles: the learner rewires with the controls and presses Run it.
+// The circuit itself is the marker — a wrong build is run, not rejected, and
+// the diagnosis describes what that particular wiring actually did.
+window.tourRunBuild = function () {
+    const b = tourSteps[tourStep].build;
+    if (b.check()) { answerStep(); renderTourPanel(); return; }
+    showWrong(b.diagnose(), document.querySelector('.run-btn'));
+};
+
+window.tourToggleSwitch = function () {
+    S.switchClosed = !S.switchClosed;
+    renderTourPanel();
+};
+
+// the electron step draws electrons the moment the answer is committed; the
+// control stays so the learner can flip back and forth
+let sawElectrons = false;
+window.tourSetCarrier = function (v) {
+    S.charges = v === 'neg';
+    S.flowArrows = !S.charges;
+    if (S.charges) sawElectrons = true;
+    renderTourPanel();
+};
+
+window.tourSetRmode = function (v) {
+    S.rmode = v;
+    renderTourPanel();
+};
+
+window.tourSetView = function (v) {
+    S.view = v;
+    setCamera(v);
+    renderTourPanel();
+};
+
+window.tourPrimary = function () {
+    const s = tourSteps[tourStep];
+    if (s.reveal && !tourAnswered.has('reveal:' + tourStep)) {
+        tourAnswered.add('reveal:' + tourStep);
+        renderTourPanel();
+        return;
+    }
+    if (tourStep < tourSteps.length - 1) enterStep(tourStep + 1);
+};
+
+window.tourNav = function (dir) {
+    enterStep(Math.max(0, Math.min(tourSteps.length - 1, tourStep + dir)));
+};
+
+/* ---------- click-to-identify a component on the schematic ----------
+   Rather than naming symbols in a multiple-choice list, the learner points at
+   the real thing. Targets are the projected midpoints of every non-wire run,
+   recomputed each frame (the camera can be panned), and hit-tested in canvas
+   pixel space against a fixed radius. */
+const PICK_R = 34;   // how far outside a symbol's outline still counts as a hit
+// Feedback is carried entirely by the component's own glow: hovering brightens
+// it, a wrong click washes it red for a moment, and a correct one leaves it
+// burning brighter for as long as the step keeps talking about it.
+let pickTargets = [], glowTargets = [], pickHover = null, wrongFlash = null, correctGlow = 0;
+
+function activePick() {
+    const s = tourSteps[tourStep];
+    // a pick is only live once the step's own gates say it is its turn — a
+    // prediction-first step must not accept clicks on the diagram early
+    return (s.pick && gatesFor(s).needsPuzzle) ? s.pick : null;
+}
+// the component this step is *about* — glows for the whole step, so the battery
+// stays lit while we're still talking about the battery
+function highlightKind() {
+    const s = tourSteps[tourStep];
+    return s.highlight || (s.pick ? s.pick.kind : null);
+}
+// distance from a point to a line segment, in canvas pixels
+function segDist(x, y, a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy;
+    const u = L ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / L)) : 0;
+    return Math.hypot(x - (a.x + u * dx), y - (a.y + u * dy));
+}
+// distance to the target's outline, so a long thin symbol is clickable along
+// its whole length rather than only near its midpoint
+function targetDist(t, x, y) {
+    let d = Infinity;
+    for (const p of t.paths)
+        for (let i = 0; i < p.length; i++)
+            d = Math.min(d, p.length === 1 ? Math.hypot(x - p[0].x, y - p[0].y)
+                                           : (i ? segDist(x, y, p[i - 1], p[i]) : d));
+    return d;
+}
+function nearestTarget(x, y) {
+    let best = null, bd = PICK_R;
+    for (const t of pickTargets) { const d = targetDist(t, x, y); if (d < bd) { bd = d; best = t; } }
+    return best;
+}
+function canvasPos(e) { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+
+/* ---------- the switch is operated ON the circuit ----------
+   A panel button labelled "Close switch" is a control ABOUT the object; the
+   thing itself is right there and hinged. Once the switch control has been
+   handed over, the arm and its contacts are live in the same picking machinery
+   the spot-the-symbol steps use — one hit-test system, not two. The panel
+   button stays as a quiet fallback, because two steps cannot be passed without
+   a toggle and a learner who never tries clicking the arm must not be stuck. */
+function switchLive() {
+    // never while a pick puzzle is running: on "Click the switch" the click
+    // means identify, not operate
+    return !activePick() && unlockedControls().includes('switch');
+}
+let swHover = false;
+function switchTargetAt(x, y) {
+    if (!switchLive()) return null;
+    const t = nearestTarget(x, y);
+    return (t && t.kind === 'switch') ? t : null;
+}
+
+canvas.addEventListener('mousemove', e => {
+    const at = canvasPos(e);
+    if (!activePick()) {
+        pickHover = null;
+        swHover = !!switchTargetAt(...at);
+        canvas.style.cursor = swHover ? 'pointer' : '';
+        return;
+    }
+    swHover = false;
+    pickHover = nearestTarget(...at);
+    canvas.style.cursor = pickHover ? 'pointer' : '';
+});
+canvas.addEventListener('mouseleave', () => { swHover = false; canvas.style.cursor = ''; });
+// a pan gesture also fires `click`, so only treat it as a pick if the pointer
+// barely moved between press and release
+let pressAt = null;
+canvas.addEventListener('pointerdown', e => { pressAt = [e.clientX, e.clientY]; });
+canvas.addEventListener('click', e => {
+    const p = activePick();
+    const dragged = pressAt && Math.hypot(e.clientX - pressAt[0], e.clientY - pressAt[1]) > 6;
+    if (!p) {
+        // clicking the arm or its contacts throws the switch
+        if (!dragged && switchTargetAt(...canvasPos(e))) { window.tourToggleSwitch(); }
+        return;
+    }
+    if (dragged) return;
+    const t = nearestTarget(...canvasPos(e));
+    if (!t) return;
+    const ok = t.kind === p.kind;
+    if (ok) {
+        correctGlow = 1;            // eased into the sustained bright glow
+        wrongFlash = null;
+        answerStep();
+        pickHover = null; canvas.style.cursor = '';
+        renderTourPanel();
+    } else {
+        // targets are rebuilt every frame, so remember WHERE it was and re-match
+        // by proximity rather than holding a stale object reference
+        wrongFlash = { x: t.x, y: t.y, t: 1 };
+        const fb = document.getElementById('qFeedback');
+        if (fb) { fb.textContent = p.wrongHint; fb.classList.add('shown'); }
+    }
+});
+
+/* A glow that follows the component's own outline: the symbol's path stroked
+   several times, widest and faintest first, so it reads as light bleeding out
+   of the shape rather than a ring drawn around it. */
+function shapeGlow(t, rgb, a, w) {
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    for (const [k, mul] of [[1, 0.30], [0.62, 0.45], [0.34, 1]]) {
+        ctx.strokeStyle = `rgba(${rgb},${a * mul})`;
+        ctx.lineWidth = w * k;
+        for (const p of t.paths) {
+            ctx.beginPath();
+            if (p.length === 1) { ctx.arc(p[0].x, p[0].y, 1, 0, 7); }
+            else { ctx.moveTo(p[0].x, p[0].y); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i].x, p[i].y); }
+            ctx.stroke();
+        }
+    }
+    ctx.restore();
+}
+// Inset callout: one cell of the battery, drawn oversized in flat screen
+// space (not projected 3D geometry), so the long/short plates the "Positive
+// or negative?" puzzle asks about are actually legible. No + / − marks here
+// — that would hand the learner the answer before they commit to one.
+function drawCellInset() {
+    const w = 210, h = 150, x = CW() - w - 24, y = 64;
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,255,255,0.97)';
+    ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, 10); else ctx.rect(x, y, w, h);
+    ctx.fill(); ctx.stroke();
+
+    ctx.font = '700 12px system-ui'; ctx.fillStyle = '#64748b'; ctx.textAlign = 'center';
+    ctx.fillText('ONE CELL, ENLARGED', x + w / 2, y + 22);
+
+    const cx = x + w / 2, cy = y + h / 2 + 12, gap = 24;
+    ctx.strokeStyle = INK; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x + 22, cy); ctx.lineTo(cx - gap, cy); ctx.stroke();          // lead in
+    ctx.beginPath(); ctx.moveTo(cx + gap, cy); ctx.lineTo(x + w - 22, cy); ctx.stroke();       // lead out
+
+    ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(cx - gap, cy - 15); ctx.lineTo(cx - gap, cy + 15); ctx.stroke();  // short, thick plate
+    ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx + gap, cy - 32); ctx.lineTo(cx + gap, cy + 32); ctx.stroke();  // long, thin plate
+
+    ctx.font = '700 11px system-ui'; ctx.fillStyle = '#64748b';
+    ctx.fillText('short', cx - gap, cy + 34);
+    ctx.fillText('long', cx + gap, cy + 50);
+    ctx.restore();
+}
+let glowT = 0;
+function drawPickOverlay(dt) {
+    glowT += dt;
+    const pulse = 0.5 + 0.5 * Math.sin(glowT * 2.4);
+    // Every component you're allowed to click is lit up, so "click a resistor"
+    // never turns into hunt-the-pixel: the candidates announce themselves, and
+    // the one under the cursor brightens.
+    // the target nearest to where a wrong click landed — matched by position
+    // because the target objects themselves are rebuilt each frame
+    let wrongT = null;
+    if (wrongFlash) {
+        let bd = Infinity;
+        for (const t of pickTargets) {
+            const d = Math.hypot(t.x - wrongFlash.x, t.y - wrongFlash.y);
+            if (d < bd) { bd = d; wrongT = t; }
+        }
+        wrongFlash.t -= dt * 1.4;
+        if (wrongFlash.t <= 0) { wrongFlash = null; wrongT = null; }
+    }
+    if (activePick()) for (const t of pickTargets) {
+        // a wrong pick washes that one component red as it fades back to purple
+        if (t === wrongT) { shapeGlow(t, '220,38,38', 0.15 + 0.45 * wrongFlash.t, 40); continue; }
+        const on = pickHover === t;
+        shapeGlow(t, '111,45,168', on ? 0.5 : 0.18 + 0.10 * pulse, on ? 44 : 34);
+    }
+    // Whatever the step is *talking about* keeps glowing for the whole step,
+    // even after the click question is answered — and having just picked it
+    // right, it burns brighter while the commentary is on screen, easing down
+    // to the resting highlight rather than cutting.
+    else if (glowTargets.length) {
+        correctGlow = Math.max(0, correctGlow - dt * 0.5);
+        const a = 0.16 + 0.09 * pulse + 0.30 * correctGlow;
+        for (const t of glowTargets) shapeGlow(t, '111,45,168', a, 34 + 10 * correctGlow);
+    }
+    // A clickable object with no mark on it is undiscoverable: the switch gets a
+    // faint resting shimmer once it is operable, and lights up under the cursor.
+    if (switchLive()) for (const t of pickTargets) {
+        if (t.kind !== 'switch' || glowTargets.includes(t)) continue;
+        shapeGlow(t, '111,45,168', swHover ? 0.5 : 0.07 + 0.05 * pulse, swHover ? 44 : 30);
+    }
+}
+
+function checkTourActionGate() {
+    const s = tourSteps[tourStep];
+    if (!s.requiresAction) return;
+    const gated = !s.requiresAction();
+    if (tourActionPrev && !gated) renderTourPanel();
+    tourActionPrev = gated;
+}
+
+enterStep(0);
+
+/* ---------- main loop ---------- */
+let lastT = 0;
+function frame(tms) {
+  checkTourActionGate();
+
+  const t = tms / 1000, dt = Math.max(0, Math.min(t - lastT, 0.05)); lastT = t;
+
+  // Every step frames its own camera through setCamera() and holds it there,
+  // except the opening "here's what we'll build up to" frame, which slow-
+  // orbits in 3D — driven through camT so it composes with the settling ease
+  // rather than fighting it. Free orbit is available in the 3D view too, if
+  // the learner wants it, but finding a readable angle is never their job.
+  if (tourStep === 0) { camT.yaw += dt * 0.25; if (!camSettling) eng.cam.yaw = camT.yaw; }
+  stepCamera(dt);
+
+  const Vbat = S.cells;
+  let Rtot; if (S.rmode === 'one') Rtot = S.R1; else if (S.rmode === 'parallel') Rtot = 1 / (1 / S.R1 + 1 / S.R2); else Rtot = S.R1 + S.R2;
+  const Itarget = S.switchClosed ? Vbat / Rtot : 0;
+  if (Idisp === null) Idisp = Itarget;                    // start settled — animate only on later changes
+  Idisp += (Itarget - Idisp) * (1 - Math.exp(-dt * 6));   // ease the current → heights animate
+  if (Math.abs(Idisp - Itarget) < 1e-4) Idisp = Itarget;
+
+  const C = buildCircuit(Idisp);
+  // C.runs already sink to the ground plane as hillAmt → 0, so there is no
+  // separate "flat view" geometry any more — one set of runs covers both ends
+  // of the transition and everything in between.
+  const flatRuns = C.runs.map(r => ({ ...r, pts: r.pts.map(p => [p[0], SHY, p[2]]) }));
+  const active = C.runs;
+
+  // rail phase advances ∝ current; it drives BOTH the electrons and the
+  // conventional-current arrows, so it must run whenever either is on screen
+  if (S.charges || S.flowArrows) ePhase += dt * Math.min(Idisp, 3) * 1.1;
+
+  ctx.clearRect(0, 0, CW(), CH());
+  // The tour panel is an opaque left column, so the drawing area is only
+  // [panelW, CW()]. Handing eng.begin a *virtual* width of CW()+panelW puts the
+  // projection centre at (CW()+panelW)/2 — the middle of that free strip —
+  // which keeps the circuit visually centred without touching the shared
+  // full-window SimCanvas sizing. Projected coords stay in real canvas pixels,
+  // so click hit-testing needs no correction.
+  eng.begin(CW() + panelW(), CH());
+  if (S.grid) drawGrid();
+  if (S.shadow || hillAmt < 0.99) drawFlatCircuit(flatRuns, hillAmt > 0.05 ? C.corners : null);
+  if (S.walls) drawWalls(C.runs);
+  drawTrack(C.runs);
+  // electrons drift the opposite way to the run ordering — the reversal lives
+  // in eachOnLoop's `rev` flag (negating the phase here too cancelled it out,
+  // which sent the electrons along WITH the conventional-current arrows)
+  if (S.charges) drawCharges(active, C.loop, ePhase);
+  if (S.flowArrows && C.scale > 0.004) drawFlowArrows(active, C.loop, ePhase, Math.min(1, C.scale));
+  if (S.force && hillAmt > 0.5) drawForce(C.runs);
+  if (S.showCurrent) drawCurrent(C.runs, C.scale, C);
+  if (S.heights && hillAmt > 0.5) drawHeights(C);
+  // pick targets: projected midpoint of every non-wire run (must be computed
+  // after eng.begin has set the viewport, before flush resets nothing)
+  pickTargets = []; glowTargets = [];
+  const glowK = highlightKind();
+  // targets are also needed when the switch is merely clickable, so that its
+  // arm can be hit-tested and shimmered without any pick puzzle being live
+  if (activePick() || glowK || switchLive()) {
+    // One target per *component*, not per run: the three cells of the battery
+    // are three runs but one thing you point at. Each target carries the
+    // projected outline of the symbol itself (the box, the plate pairs, the
+    // lever) so the glow traces the part's shape instead of ringing it.
+    const byKind = new Map();
+    for (const r of active) {
+      if (r.kind === 'wire') continue;
+      // a 4-point run is lead / symbol / lead — the middle pair is the symbol
+      const seg = r.pts.length === 4 ? [r.pts[1], r.pts[2]] : r.pts;
+      const path = seg.map(p => { const q = eng.project(p); return { x: q.x, y: q.y }; });
+      // cells merge into one battery target; everything else stays separate
+      const key = r.kind === 'cell' ? 'cell' : r.kind + ':' + pickTargets.length;
+      const prev = byKind.get(key);
+      if (prev) prev.paths.push(path);
+      else { const t = { kind: r.kind, paths: [path] }; byKind.set(key, t); pickTargets.push(t); }
+    }
+    for (const t of pickTargets) {
+      // centroid of all path endpoints — where the correct/wrong flash lands
+      let sx = 0, sy = 0, n = 0;
+      for (const p of t.paths) for (const q of p) { sx += q.x; sy += q.y; n++; }
+      t.x = sx / n; t.y = sy / n;
+      if (t.kind === glowK) glowTargets.push(t);
+    }
+  }
+
+  eng.flush(ctx);
+  drawPickOverlay(dt);
+  if (tourSteps[tourStep].cellInset) drawCellInset();
+
+  requestAnimationFrame(frame);
+}
+window.BOOT_DONE = true;
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

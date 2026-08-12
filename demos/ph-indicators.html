@@ -1,0 +1,1268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What pH Actually Measures</title>
+<link rel="icon" type="image/svg+xml" href="img/favicon.svg">
+<link rel="apple-touch-icon" href="img/favicon-180.png">
+<link rel="stylesheet" href="css/sim.css">
+<style>
+    /* Same chrome as circuits.html: the tour text is a permanent left column,
+       not a card floating over the scene. The canvas keeps the remaining width
+       and the projection centre is shifted right by panelW() to match. */
+    #tour-panel {
+        position: fixed;
+        left: 0; top: 0; bottom: 0;
+        width: 400px;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        background: #fff;
+        border-right: 1px solid #e2e8f0;
+        box-shadow: 4px 0 16px -8px rgba(0,0,0,0.10);
+        z-index: 20;
+        font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+        color: #1e293b;
+    }
+    @media (max-width: 820px) {
+        #tour-panel { position: fixed; left: 0; right: 0; top: auto; bottom: 0; width: auto;
+                      border-right: none; border-top: 1px solid #e2e8f0; max-height: 60vh; }
+    }
+    #tour-panel .panel-scroll {
+        flex: 1; min-height: 0; overflow-y: auto;
+        display: flex; flex-direction: column; justify-content: center;
+        padding: 26px 30px;
+    }
+    /* .panel-head base styling (padding/border/background/layout) now comes
+       entirely from the shared sim.css rule, whose padding-top:48px reserves
+       room for the fixed .home-link pill — a local override here previously
+       reset padding-top back down and let the pill overlap this row. */
+    #tour-panel .head-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    #tour-panel .foot-btn {
+        padding: 6px 12px; font-size: 14px; font-weight: 700; font-family: inherit;
+        white-space: nowrap;
+        background: transparent; color: #475569; border: 1px solid #cbd5e1; border-radius: 7px;
+        cursor: pointer; transition: background 0.15s ease, color 0.15s ease;
+    }
+    #tour-panel .foot-btn:hover:not(:disabled) { background: #f1f5f9; color: #1e293b; }
+    #tour-panel .foot-btn:disabled { opacity: 0.3; cursor: default; }
+    #tour-panel .continue-btn { width: 100%; margin-top: 4px; }
+    #tour-panel .step-label { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; color: #6F2DA8; text-transform: uppercase; }
+    #tour-panel h2 { font-size: 20px; margin: 0 0 8px; color: #1e293b; }
+    #tour-panel p { font-size: 16px; line-height: 1.55; color: #475569; margin: 0 0 12px; }
+    #tour-panel b { color: #334155; }
+    #tour-panel .reveal {
+        font-size: 15px; line-height: 1.5; background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534;
+        border-radius: 8px; padding: 8px 10px; margin-bottom: 12px;
+        max-height: 0; opacity: 0; overflow: hidden;
+        transition: max-height 0.4s ease, opacity 0.4s ease, padding 0.4s ease, margin 0.4s ease;
+        padding-top: 0; padding-bottom: 0; margin-bottom: 0;
+    }
+    #tour-panel .reveal.shown { max-height: 320px; opacity: 1; padding: 8px 10px; margin-bottom: 12px; }
+    #tour-panel .reveal b { color: #14532d; }
+    #tour-panel .nav-btn {
+        padding: 9px 18px; font-weight: 700; font-size: 15px; background: #1e293b; color: #fff;
+        border: none; border-radius: 8px; cursor: pointer; font-family: inherit;
+        transition: background 0.2s ease, transform 0.15s ease;
+    }
+    #tour-panel .nav-btn:active { transform: scale(0.95); }
+    #tour-panel .nav-btn.reveal-mode { background: #6F2DA8; }
+    #tour-panel .nav-btn:disabled { opacity: 0.35; cursor: default; }
+    #tour-panel .progress { flex: none; height: 5px; border-radius: 3px; background: #e2e8f0; overflow: hidden; }
+    #tour-panel .progress span { display: block; height: 100%; background: #6F2DA8; border-radius: 3px; transition: width 0.35s ease; }
+    #tour-panel .question { margin-bottom: 12px; }
+    #tour-panel .q-prompt { font-size: 16px; font-weight: 600; color: #334155; margin: 0 0 8px; }
+    #tour-panel .q-choices { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+    #tour-panel .q-choice {
+        text-align: left; font-size: 15px; line-height: 1.4; padding: 9px 12px; background: #f8fafc;
+        border: 1px solid #e2e8f0; border-radius: 8px; color: #334155; cursor: pointer;
+        font-family: inherit;
+        transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+    }
+    #tour-panel .q-choice:hover { background: #f1f5f9; border-color: #cbd5e1; }
+    #tour-panel .q-choice.wrong-pick { background: #fef2f2; border-color: #fca5a5; animation: shake 0.35s; }
+    /* Pictorial multichoice: the option IS the picture. Nothing is named —
+       naming a colour or a curve shape hands over more than showing it does. */
+    #tour-panel .q-choices.pics { flex-direction: row; flex-wrap: wrap; gap: 8px; }
+    #tour-panel .q-choices.pics .q-choice {
+        flex: 1 1 104px; padding: 6px; display: flex; align-items: center; justify-content: center;
+    }
+    #tour-panel .q-choices.pics .q-choice svg { display: block; width: 100%; height: auto; }
+    @keyframes shake { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+    #tour-panel .pick-hint { font-size: 14px; color: #6F2DA8; font-weight: 600; margin: 0 0 8px; display: flex; align-items: center; gap: 7px; }
+    #tour-panel .pick-hint::before { content: ''; flex: none; width: 9px; height: 9px; border-radius: 50%; background: #6F2DA8; animation: pulse 1.6s ease-in-out infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.7); } }
+    #tour-panel .q-feedback { font-size: 14px; line-height: 1.45; color: #b91c1c; opacity: 0; transition: opacity 0.2s ease; }
+    #tour-panel .q-feedback.shown { opacity: 1; }
+    #tour-panel .num-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+    #tour-panel .num-row input {
+        width: 96px; padding: 9px 12px; font-size: 16px; font-weight: 700; font-family: inherit;
+        color: #1e293b; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; outline: none;
+        transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    #tour-panel .num-row input:focus { border-color: #6F2DA8; background: #fff; }
+    #tour-panel .num-row input.wrong-pick { background: #fef2f2; border-color: #fca5a5; animation: shake 0.35s; }
+    #tour-panel .num-unit { font-size: 15px; font-weight: 700; color: #475569; margin-right: 2px; }
+    #tour-panel .inline-control { margin-bottom: 0; }
+    #tour-panel .control-btn { background: #6F2DA8; }
+    #tour-panel .inline-control.seg { display: flex; gap: 5px; }
+    #tour-panel .seg-btn {
+        flex: 1; padding: 7px 6px; font-size: 13.5px; font-weight: 700; background: #f8fafc;
+        border: 1px solid #e2e8f0; border-radius: 8px; color: #334155; cursor: pointer;
+        font-family: inherit; white-space: nowrap;
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    #tour-panel .seg-btn:hover { background: #f1f5f9; }
+    #tour-panel .seg-btn.active { background: #1e293b; border-color: #1e293b; color: #fff; }
+    /* Controls accumulate in a tray above the bottom edge: once a step has
+       introduced one it stays for the rest of the tour. The one being
+       introduced right now pulses until it has been used. */
+    #tour-panel .control-tray {
+        display: flex; flex-direction: column; gap: 9px;
+        padding: 13px 24px 16px; border-top: 1px solid #eef2f7; background: #fbfcfe;
+    }
+    #tour-panel .ctrl-row { display: flex; align-items: center; gap: 10px; }
+    #tour-panel .ctrl-row > .ctrl-slot { flex: 1; min-width: 0; }
+    #tour-panel .ctrl-name { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; width: 62px; flex: none; }
+    #tour-panel .ctrl-new { border-radius: 10px; animation: ctrlGlow 1.4s ease-in-out infinite; }
+    @keyframes ctrlGlow {
+        0%, 100% { box-shadow: 0 0 0 0 rgba(111, 45, 168, 0.45); }
+        50% { box-shadow: 0 0 0 7px rgba(111, 45, 168, 0); }
+    }
+    /* live readouts, pinned under the nav rail once pH has been introduced */
+    #tour-panel .readouts { display: flex; gap: 8px; }
+    #tour-panel .ro {
+        flex: 1; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px;
+        padding: 5px 9px; display: flex; flex-direction: column; gap: 1px;
+    }
+    #tour-panel .ro .k { font-size: 10px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: #94a3b8; }
+    #tour-panel .ro .v { font-size: 17px; font-weight: 800; color: #1e293b; font-variant-numeric: tabular-nums; }
+    #tour-panel .ro .v small { font-size: 12px; font-weight: 700; color: #64748b; }
+    /* pH slider */
+    #tour-panel .ph-slider { display: flex; align-items: center; gap: 9px; }
+    #tour-panel .ph-slider input[type=range] { flex: 1; min-width: 0; accent-color: #6F2DA8; }
+    #tour-panel .ph-slider .sv { font-size: 14px; font-weight: 800; color: #1e293b; width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+    /* the dilution ladder: one row appended per ×10 dilution, so the decade is
+       written down as well as watched */
+    #tour-panel .ladder { border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; margin-bottom: 12px; }
+    #tour-panel .ladder div {
+        display: flex; justify-content: space-between; gap: 10px;
+        font-size: 13.5px; padding: 5px 10px; border-top: 1px solid #f1f5f9;
+        color: #475569; font-variant-numeric: tabular-nums;
+    }
+    #tour-panel .ladder div:first-child { border-top: none; background: #f8fafc; font-weight: 700; color: #334155; }
+    #tour-panel .ladder b { color: #6F2DA8; }
+</style>
+</head>
+<body>
+<a class="home-link" href="../index.html"><span class="arr" aria-hidden="true">←</span> Home</a>
+<div id="tour-panel"></div>
+<canvas id="sim"></canvas>
+<script src="lib/ui.js"></script>
+<script src="lib/engine3d.js"></script>
+<script src="lib/vessel.js"></script>
+<script>
+'use strict';
+const INK = '#1a1a2e';
+const H_COL = '#e63946', OH_COL = '#2563eb', OH_H_COL = '#93c5fd';
+
+/* universal indicator ramp, index = round(pH), 0..14 */
+const UNIVERSAL = ['#c81d25', '#e01b24', '#f04e23', '#f68b1f', '#fbba16', '#f7e017', '#c6d92d',
+  '#4cae4f', '#3aa17e', '#2e9599', '#2273b5', '#2a52a1', '#31408f', '#3a2f7d', '#46266b'];
+
+function classify(ph) {
+  if (ph < 3) return 'strong acid';
+  if (ph < 6.5) return 'weak acid';
+  if (ph <= 7.5) return 'neutral';
+  if (ph <= 11) return 'weak alkali';
+  return 'strong alkali';
+}
+
+/* Titration model: each substance's pH implies a net "acidity" concentration
+   (equivalent [H+] − [OH−]); mixing two volumes mixes those concentrations. */
+function acidity(ph) { return Math.pow(10, -ph) - Math.pow(10, ph - 14); }
+function titrationPH(ph0, phT, V0, Vt) {
+  const c = (V0 * acidity(ph0) + Vt * acidity(phT)) / (V0 + Vt);
+  let ph;
+  if (c > 1e-7) ph = -Math.log10(c);
+  else if (c < -1e-7) ph = 14 + Math.log10(-c);
+  else ph = 7;
+  return Math.max(0.2, Math.min(13.8, ph));
+}
+const V0_CONST = 25, VT_MAX = 40;
+
+const S = {
+  phTarget: 7,          // what the controls ask for (drip mode overrides)
+  indicator: 'none',    // none | litmus | phenolphthalein | universal
+  dripMode: false, tPh: 1, Vt: 0, dripRate: 3.0, dripping: false,
+  showBar: false,       // the pH scale bar is not on screen until pH is introduced
+  showGraph: false,
+  trueScale: false,     // honest one-decade-per-pH-unit particle count (dilution beats)
+  labels: true,
+  // The bench and the clamp stand are apparatus, not content: hidden for the
+  // beats about what happens *inside* the liquid, back when the burette needs
+  // something to hang off.
+  showStand: false,
+  // '3d' = the vessel; 'ladder' = a flat 2D decade ruler, no 3D scene at all.
+  // A beat that is pure arithmetic about factors of ten does not earn a vessel.
+  scene: '3d'
+};
+
+/* ---------- scene ---------- */
+const { canvas, ctx, W, H } = SimCanvas();
+const eng = Engine3D(canvas, { dist: 13.5, yaw: 0.5, pitch: 0.28, target: [0, 0.1, 0] });
+
+const VESSEL = { r: 0.6, y0: -2.1, y1: 2.7, level: 1.26 };
+const BENCH = -2.5;
+const STAND = '#64748b', STAND_DARK = '#475569';
+const swarm = ParticleSwarm({
+  r: VESSEL.r * 0.88,
+  y0: VESSEL.y0 + VESSEL.r * 0.12,
+  y1: VESSEL.level - 0.1,
+  bowl: { yc: VESSEL.y0 + VESSEL.r, r: VESSEL.r * 0.88 }
+});
+
+/* ---------- camera direction ----------
+   The learner is never left to orbit around hunting for a readable angle: each
+   beat names a shot, and the camera eases into it. Once it has arrived the rig
+   lets go entirely (camSettling = false), so free orbit is still there as an
+   affordance — it just isn't the default way you find the view.
+   Same pattern as circuits.html's setCamera/stepCamera. */
+const SHOTS = {
+  // right inside the liquid — the ions fill the frame, no bench, no stand
+  ions:   { yaw: 0.42, pitch: 0.06, dist: 5.4, target: [0, -0.45, 0] },
+  // tube and the pH strip side by side, both fully in frame
+  scale:  { yaw: 0.34, pitch: 0.14, dist: 11.5, target: [0.75, -0.1, 0] },
+  // square on the liquid column: this is the shot where a colour change reads
+  colour: { yaw: 0.20, pitch: 0.05, dist: 8.6, target: [0.62, -0.35, 0] },
+  // pulled back and lifted to take in the burette above the tube
+  bench:  { yaw: 0.50, pitch: 0.24, dist: 15.5, target: [0.35, 0.95, 0] }
+};
+const camT = { yaw: 0.42, pitch: 0.06, dist: 5.4, target: [0, -0.45, 0] };
+let camSettling = false;
+const wrapPi = a => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+function setShot(name) {
+  const s = SHOTS[name];
+  camT.yaw = s.yaw; camT.pitch = s.pitch; camT.dist = s.dist; camT.target = s.target.slice();
+  camSettling = true;
+}
+function snapShot() {
+  eng.cam.yaw = camT.yaw; eng.cam.pitch = camT.pitch; eng.cam.dist = camT.dist;
+  eng.cam.target = camT.target.slice();
+  camSettling = false;
+}
+function stepCamera(dt) {
+  if (!camSettling) return;
+  const k = 1 - Math.exp(-dt * 3.0);
+  eng.cam.yaw += wrapPi(camT.yaw - eng.cam.yaw) * k;
+  eng.cam.pitch += (camT.pitch - eng.cam.pitch) * k;
+  eng.cam.dist += (camT.dist - eng.cam.dist) * k;
+  for (let i = 0; i < 3; i++) eng.cam.target[i] += (camT.target[i] - eng.cam.target[i]) * k;
+  if (Math.abs(wrapPi(camT.yaw - eng.cam.yaw)) < 0.004
+    && Math.abs(camT.pitch - eng.cam.pitch) < 0.004
+    && Math.abs(camT.dist - eng.cam.dist) < 0.02) snapShot();
+}
+snapShot();
+
+const BUR = { r: 0.22, y0: 3.15, y1: 5.3 };
+const TIP_Y = BUR.y0 - 0.15;
+const drops = [];
+let dropTimer = 0;
+function buretteLevel() { return BUR.y0 + ((BUR.y1 - BUR.y0) / 50) * (50 - S.Vt); }
+
+const MOL_H2O = {
+  atoms: [
+    { d: [0, 0, 0], r: 0.042, color: '#94a3b8' },
+    { d: [0.046, 0.059, 0], r: 0.022, color: '#e2e8f0' },
+    { d: [0.046, -0.059, 0], r: 0.022, color: '#e2e8f0' }
+  ],
+  bonds: [[0, 1], [0, 2]], bondColor: '#94a3b8', bondW: 1.8
+};
+
+function liquidColour(ph) {
+  if (S.indicator === 'universal') return hexToRgba(UNIVERSAL[Math.round(ph)], 0.55);
+  if (S.indicator === 'phenolphthalein') return ph > 8.3 ? 'rgba(236,72,153,0.5)' : 'rgba(210,225,235,0.35)';
+  return 'rgba(180,205,225,0.4)';
+}
+function hexToRgba(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return 'rgba(' + [(n >> 16) & 255, (n >> 8) & 255, n & 255].join(',') + ',' + a + ')';
+}
+
+/* the bar shows the universal rainbow by default; litmus and phenolphthalein
+   each replace it with their own two-tone change */
+function phBarStops() {
+  if (S.indicator === 'phenolphthalein') return [[0, '#f8fafc'], [8.2, '#f8fafc'], [10, '#ec4899'], [14, '#ec4899']];
+  if (S.indicator === 'litmus') return [[0, '#e63946'], [6, '#e63946'], [7, '#2563eb'], [14, '#2563eb']];
+  return null;
+}
+function lerpHex(a, b, t) {
+  const na = parseInt(a.slice(1), 16), nb = parseInt(b.slice(1), 16);
+  const ar = (na >> 16) & 255, ag = (na >> 8) & 255, ab = na & 255;
+  const br = (nb >> 16) & 255, bg = (nb >> 8) & 255, bb = nb & 255;
+  return 'rgb(' + Math.round(ar + (br - ar) * t) + ',' + Math.round(ag + (bg - ag) * t) + ',' + Math.round(ab + (bb - ab) * t) + ')';
+}
+function colourAtPH(ph, stops) {
+  for (let i = 0; i < stops.length - 1; i++) {
+    const p0 = stops[i][0], c0 = stops[i][1], p1 = stops[i + 1][0], c1 = stops[i + 1][1];
+    if (ph <= p1) return lerpHex(c0, c1, p1 === p0 ? 0 : (ph - p0) / (p1 - p0));
+  }
+  return stops[stops.length - 1][1];
+}
+
+const PHBAR = { x: 1.55, xHalf: 0.32, y0: -1.65, y1: 1.85, z: 0 };
+function drawPHBarScene(ph) {
+  const stops = phBarStops();
+  const x = PHBAR.x, xHalf = PHBAR.xHalf, y0 = PHBAR.y0, y1 = PHBAR.y1, z = PHBAR.z;
+  const len = y1 - y0;
+  const n = stops ? 30 : 15;
+  for (let i = 0; i < n; i++) {
+    const t0 = i / n, t1 = (i + 1) / n;
+    const ya = y0 + t0 * len, yb = y0 + t1 * len;
+    const col = stops ? colourAtPH(((t0 + t1) / 2) * 14, stops) : UNIVERSAL[i];
+    eng.poly([[x - xHalf, ya, z], [x + xHalf, ya, z], [x + xHalf, yb, z], [x - xHalf, yb, z]], col, { depthBias: -0.02 });
+  }
+  eng.line([[x - xHalf, y0, z], [x + xHalf, y0, z], [x + xHalf, y1, z], [x - xHalf, y1, z], [x - xHalf, y0, z]],
+    { color: INK, width: 3 });
+
+  const flatOpts = { right: [1, 0, 0], up: [0, -1, 0], align: 'left' };
+  const numX = x + xHalf + 0.18;
+  for (let i = 0; i <= 14; i += 2) {
+    const yy = y0 + (i / 14) * len;
+    eng.line([[x + xHalf, yy, z], [x + xHalf + 0.12, yy, z]], { color: INK, width: 2 });
+    eng.flatLabel([numX, yy, z], String(i), Object.assign({ color: INK, size: 0.22, weight: 700 }, flatOpts));
+  }
+  const labX = numX + 0.42;
+  eng.flatLabel([labX, y0 + (2 / 14) * len, z], 'ACID', Object.assign({ color: '#c81d25', size: 0.2, weight: 800 }, flatOpts));
+  eng.flatLabel([labX, y0 + (7 / 14) * len, z], 'NEUTRAL', Object.assign({ color: '#3aa17e', size: 0.2, weight: 800 }, flatOpts));
+  eng.flatLabel([labX, y0 + (12 / 14) * len, z], 'ALKALI', Object.assign({ color: '#31408f', size: 0.2, weight: 800 }, flatOpts));
+
+  const py = y0 + (ph / 14) * len;
+  const triTipX = x - xHalf - 0.03, triW = 0.16, triH = 0.26;
+  eng.poly([[triTipX, py, z], [triTipX - triH, py - triW, z], [triTipX - triH, py + triW, z]], '#e63946', { depthBias: -0.03 });
+}
+
+/* pH vs volume titration curve, bottom-left of the free canvas strip */
+function drawTitrationGraph(ph) {
+  const avail = W() - panelW();
+  const gw = Math.min(400, avail * 0.5), gh = 190;
+  const gx = panelW() + 20, gy = H() - gh - 20;
+  ctx.fillStyle = 'rgba(255,255,255,0.94)';
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(gx, gy, gw, gh, 12); else ctx.rect(gx, gy, gw, gh);
+  ctx.fill(); ctx.stroke();
+
+  const mx = gx + 40, mw = gw - 54, my = gy + 14, mh = gh - 44;
+  ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(mx, my + mh); ctx.lineTo(mx + mw, my + mh); ctx.stroke();
+  Draw.label(ctx, 'pH', gx + 16, my + 6, { size: 13, color: '#475569' });
+  Draw.label(ctx, '14', mx - 10, my, { size: 12, color: '#475569', align: 'right' });
+  Draw.label(ctx, '0', mx - 10, my + mh, { size: 12, color: '#475569', align: 'right' });
+  Draw.label(ctx, 'Acid added (mL) →', mx + mw / 2, gy + gh - 12, { size: 12, color: '#475569' });
+  Draw.label(ctx, String(VT_MAX), mx + mw, my + mh + 14, { size: 11, color: '#475569' });
+  Draw.label(ctx, '0', mx, my + mh + 14, { size: 11, color: '#475569' });
+
+  // only the curve up to where they've actually got to — drawing the whole
+  // S-curve in advance would hand them the answer they are being asked to predict
+  ctx.strokeStyle = '#dc2626'; ctx.lineWidth = 3.5; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  const steps = 120;
+  for (let i = 0; i <= steps; i++) {
+    const v = (i / steps) * S.Vt;
+    const y = my + mh - (titrationPH(S.phTarget, S.tPh, V0_CONST, v) / 14) * mh;
+    const x = mx + (v / VT_MAX) * mw;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  const cx = mx + (S.Vt / VT_MAX) * mw, cy = my + mh - (ph / 14) * mh;
+  ctx.fillStyle = INK;
+  ctx.beginPath(); ctx.arc(cx, cy, 6, 0, Math.PI * 2); ctx.fill();
+}
+
+/* ---------- 2D decade ruler ----------
+   The "how many times more H⁺" beat is arithmetic about factors of ten. A 3D
+   test tube adds nothing to it, so that beat drops the vessel entirely and
+   draws this instead: the pH axis with its real concentration axis underneath,
+   and the span being asked about marked out on it. */
+const LADDER_MARKS = [
+  { ph: 2, label: 'Stomach acid', col: '#c81d25' },
+  { ph: 7.4, label: 'Blood', col: '#2273b5' }
+];
+function drawLadder2D(alpha) {
+  const x0 = panelW() + 70, x1 = W() - 70;
+  if (x1 - x0 < 220) return;
+  const cy = H() * 0.5;
+  const px = ph => x0 + (ph / 14) * (x1 - x0);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  Draw.label(ctx, 'One step across = ten times the H⁺', (x0 + x1) / 2, cy - 150, { size: 20, color: '#1e293b' });
+
+  // the rainbow strip, so it is recognisably the same scale as the 3D bar
+  for (let i = 0; i < 14; i++) {
+    ctx.fillStyle = UNIVERSAL[i];
+    ctx.fillRect(px(i), cy - 96, px(i + 1) - px(i) + 1, 26);
+  }
+  ctx.strokeStyle = INK; ctx.lineWidth = 2.5;
+  ctx.strokeRect(px(0), cy - 96, px(14) - px(0), 26);
+
+  // pH axis + concentration axis, one above the other, sharing the same ticks
+  ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 2;
+  for (let i = 0; i <= 14; i++) {
+    const x = px(i);
+    ctx.beginPath(); ctx.moveTo(x, cy - 70); ctx.lineTo(x, cy - 58); ctx.stroke();
+    if (i % 2 === 0) {
+      Draw.label(ctx, String(i), x, cy - 44, { size: 14, color: '#334155' });
+      Draw.label(ctx, '10' + supOf(-i), x, cy - 18, { size: 13, color: '#64748b', weight: 700 });
+    }
+  }
+  Draw.label(ctx, 'pH', x0 - 34, cy - 44, { size: 13, color: '#94a3b8', align: 'right' });
+  Draw.label(ctx, '[H⁺]', x0 - 34, cy - 18, { size: 13, color: '#94a3b8', align: 'right' });
+
+  // the two marks and the span between them
+  const a = px(LADDER_MARKS[0].ph), b = px(LADDER_MARKS[1].ph);
+  ctx.strokeStyle = '#6F2DA8'; ctx.lineWidth = 3;
+  ctx.setLineDash([]);
+  Draw.arrow(ctx, a, cy + 34, b, cy + 34, '#6F2DA8', 3);
+  Draw.arrow(ctx, b, cy + 34, a, cy + 34, '#6F2DA8', 3);
+  Draw.label(ctx, '5.4 steps apart', (a + b) / 2, cy + 12, { size: 16, color: '#6F2DA8' });
+  Draw.label(ctx, '…so how many times?', (a + b) / 2, cy + 60, { size: 15, color: '#64748b', weight: 600 });
+  for (const m of LADDER_MARKS) {
+    const x = px(m.ph);
+    ctx.strokeStyle = m.col; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(x, cy - 100); ctx.lineTo(x, cy + 34); ctx.stroke();
+    ctx.fillStyle = m.col;
+    ctx.beginPath(); ctx.arc(x, cy + 34, 6, 0, Math.PI * 2); ctx.fill();
+    Draw.label(ctx, m.label + ' · pH ' + m.ph, x, cy + 88, { size: 14, color: m.col });
+  }
+  ctx.restore();
+}
+
+/* ---------- guided tour ---------- */
+const tourPanel = document.getElementById('tour-panel');
+const panelW = () => tourPanel.offsetWidth < window.innerWidth * 0.8 ? tourPanel.offsetWidth : 0;
+let tourStep = 0;
+const tourAnswered = new Set();
+
+let phDisp = 7;          // eased display pH — the bar marker glides, never cuts
+let sawPink = false, sawClear = false;   // did they bracket phenolphthalein's flip?
+let dilutions = [];      // ladder rows, one per ×10
+let dripStarted = false;
+
+function currentPH() {
+  return S.dripMode ? titrationPH(S.phTarget, S.tPh, V0_CONST, S.Vt) : S.phTarget;
+}
+/* How fast the tap adds volume, in mL/s. Fast everywhere except right at
+   the analytic equivalence volume (where net acidity flips sign), where it
+   eases down to a dropwise crawl so the near-vertical part of the curve
+   takes a human-reactable amount of real time to cross, exactly like
+   slowing down near a real titration's endpoint. */
+function dripEquivVt() {
+  const aBase = acidity(S.phTarget), aAcid = acidity(S.tPh);
+  if (Math.abs(aAcid) < 1e-12) return VT_MAX + 1; // no acid to titrate with — never "near" it
+  const veq = V0_CONST * (-aBase) / aAcid;
+  return veq;
+}
+function dripRate() {
+  const veq = dripEquivVt();
+  const d = Math.abs(S.Vt - veq);
+  const band = 0.12, minRate = 0.0015, maxRate = S.dripRate;
+  const f = Math.min(1, d / band);
+  const shaped = f * f * (3 - 2 * f); // smoothstep: ~maxRate away from Veq, eases to minRate right at it
+  return minRate + (maxRate - minRate) * shaped;
+}
+function resetDrip() {
+  S.Vt = 0; S.dripping = false; drops.length = 0; dripStarted = false;
+}
+
+/* ---------- pictorial multichoice art ----------
+   Predictions about a colour, a shape or a pattern are answered by clicking a
+   picture of the answer. The options carry no words at all: "pink" and
+   "colourless" are the two things being distinguished, so writing the words
+   would give away that there are exactly two states to distinguish, and reading
+   them is a translation step between the learner and the tube. */
+function rnd1(i, k) { const x = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); }
+function svgBox(inner, w) {
+  w = w || 90;
+  return '<svg viewBox="0 0 ' + w + ' 74" xmlns="http://www.w3.org/2000/svg" role="img">' + inner + '</svg>';
+}
+/* a scoop of liquid: grey H2O always, plus nH red H⁺ and nOH blue OH⁻ */
+function svgIonMix(nH, nOH, nW) {
+  const dot = (i, k, r, col) =>
+    '<circle cx="' + (13 + rnd1(i, k) * 64).toFixed(1) + '" cy="' + (14 + rnd1(i, k + 1) * 46).toFixed(1) +
+    '" r="' + r + '" fill="' + col + '"/>';
+  let s = '<rect x="5" y="5" width="80" height="64" rx="10" fill="#eef4fa" stroke="#cbd5e1" stroke-width="2"/>';
+  for (let i = 0; i < (nW === undefined ? 8 : nW); i++) s += dot(i, 1, 4.2, '#c3ccd8');
+  for (let i = 0; i < nH; i++) s += dot(i, 3, 4.8, H_COL);
+  for (let i = 0; i < nOH; i++) s += dot(i, 5, 4.8, OH_COL);
+  return svgBox(s);
+}
+const PINK_L = '#ec4899', CLEAR_L = '#dde8f1';
+function tubeGlyph(cx, scale, fill) {
+  const w = 16 * scale, h = 44 * scale, top = 39 - h / 2;
+  return '<rect x="' + (cx - w / 2).toFixed(1) + '" y="' + top.toFixed(1) + '" width="' + w.toFixed(1) +
+    '" height="' + h.toFixed(1) + '" rx="' + (w / 2).toFixed(1) + '" fill="' + fill +
+    '" stroke="#94a3b8" stroke-width="2"/>';
+}
+function svgTubeColour(kind) {
+  let s;
+  if (kind === 'pink') s = tubeGlyph(55, 1, PINK_L);
+  else if (kind === 'clear') s = tubeGlyph(55, 1, CLEAR_L);
+  else s = tubeGlyph(28, 0.85, PINK_L) + tubeGlyph(86, 0.85, CLEAR_L) +
+    '<path d="M47 39 L64 39" stroke="#94a3b8" stroke-width="2.5" fill="none"/>' +
+    '<path d="M58 34 L66 39 L58 44 Z" fill="#94a3b8"/>';
+  return svgBox(s, 110);
+}
+/* pH (vertical) against acid added (horizontal), axes but no numbers — the
+   question is only about the shape */
+function svgCurve(d) {
+  return svgBox('<path d="M15 8 L15 62 L100 62" stroke="#cbd5e1" stroke-width="2" fill="none" stroke-linecap="round"/>' +
+    '<path d="' + d + '" stroke="#dc2626" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>', 110);
+}
+
+const tourSteps = [
+  {
+    /* Trailer beat: the finished apparatus, mid-titration, turning slowly on
+       its own AND actively dripping — the reaction runs by itself the whole
+       time the learner sits on this slide, looping back to the start once it
+       hits the endpoint (see the tourStep === 0 loop-back in frame()). Nothing
+       to click here — it exists so the learner watches the neutralisation
+       actually happen before the plain tube of water on the next slide asks
+       them to explain why. The auto-orbit also lives in frame(), gated on
+       tourStep === 0. */
+    title: 'Here is where this ends up.',
+    body: 'Watch the acid drip in — right at the endpoint, the pink vanishes.',
+    onEnter() {
+      S.phTarget = 13; S.tPh = 1; S.indicator = 'phenolphthalein'; S.showBar = true;
+      S.trueScale = false; S.dripMode = true; S.showGraph = true; resetDrip();
+      S.dripping = true;
+    }
+  },
+  {
+    title: 'Look inside pure water.',
+    body: 'Grey <b>H₂O</b> molecules, plus two rarer things: a red <b>H⁺</b> and a blue <b>OH⁻</b>. Orbit and zoom to count them.',
+    question: {
+      prompt: 'Which picture is <i>pure</i> water?',
+      pictorial: true,
+      choices: [svgIonMix(9, 2), svgIonMix(2, 9), svgIonMix(5, 5), svgIonMix(0, 0)],
+      alts: ['mostly red H+', 'mostly blue OH-', 'equal red and blue', 'no red or blue at all'],
+      correct: 2,
+      wrongHints: [
+        'Count them. There are just as many blue OH⁻ as red H⁺ in there.',
+        'Count them. There are just as many red H⁺ as blue OH⁻ in there.',
+        '',
+        'Look again — there are a few of each. Water molecules are constantly splitting apart and re-forming.'
+      ]
+    },
+    reveal: 'Water splits: H₂O ⇌ H⁺ + OH⁻. Only a tiny fraction at any moment, but always <b>equal numbers of both</b>. That balance is what "neutral" means — not an absence of ions, a tie.',
+    onEnter() { S.phTarget = 7; S.indicator = 'none'; S.showBar = false; S.trueScale = false; S.dripMode = false; resetDrip(); }
+  },
+  {
+    title: 'Break the tie.',
+    body: 'Three liquids. Pour in the <b>lemon juice</b> and watch which ion floods the tube.',
+    control: { type: 'substance' },
+    actionHint: 'Switch the tube to lemon juice',
+    requiresAction: () => S.phTarget < 4,
+    question: {
+      prompt: 'Lemon juice tipped the balance by...',
+      choices: ['adding H⁺', 'adding OH⁻', 'removing water molecules'],
+      correct: 0,
+      wrongHints: [
+        '',
+        'The blue OH⁻ almost vanished. It is the red ones that flooded in.',
+        'The grey H₂O are still there in the same numbers. Something was <i>added</i>.'
+      ]
+    },
+    reveal: 'That is the whole definition: an <b>acid</b> is something that releases H⁺ into water.',
+    onEnter() { S.phTarget = 7; S.indicator = 'none'; S.showBar = false; S.trueScale = false; S.dripMode = false; resetDrip(); }
+  },
+  {
+    title: 'Now predict one.',
+    body: 'Soap is slippery, bitter, and definitely not an acid. Commit to a prediction before you pour it.',
+    question: {
+      prompt: 'Pick the picture you expect the soap to give.',
+      pictorial: true,
+      choices: [svgIonMix(11, 1), svgIonMix(1, 11), svgIonMix(5, 5)],
+      alts: ['a flood of red H+, like the lemon', 'a flood of blue OH-', 'equal numbers, like pure water'],
+      correct: 1,
+      wrongHints: [
+        'That would make soap an acid too — but it is the opposite kind of thing. Try the other extreme.',
+        '',
+        'Equal numbers is what neutral water already looked like. Soap is not neutral.'
+      ]
+    },
+    control: { type: 'substance' }, lockControls: true,
+    reveal: 'Pour the soap in and check. A <b>base</b> (alkali) is the mirror image of an acid: it releases OH⁻. Every liquid you will meet is somewhere on the line between these two.',
+    onEnter() { S.phTarget = 2.5; S.indicator = 'none'; S.showBar = false; S.trueScale = false; S.dripMode = false; resetDrip(); }
+  },
+  {
+    title: 'Put a number on the tilt.',
+    body: 'A scale now stands beside the tube. The marker tracks how far the H⁺/OH⁻ balance is tipped: <b>7</b> is the tie, low is acid-heavy, high is base-heavy. Slide the tube anywhere you like.',
+    control: { type: 'ph' },
+    actionHint: 'Move the slider and watch the marker and the ions together',
+    requiresAction: () => phTouched,
+    reveal: 'This is <b>pH</b>. So far it is just a label on the tilt. The next two steps are about what the <i>spacing</i> of those numbers actually means — and it is not what it looks like.',
+    onEnter() { S.phTarget = 10; S.indicator = 'none'; S.showBar = true; S.trueScale = false; S.dripMode = false; resetDrip(); phTouched = false; }
+  },
+  {
+    title: 'Water it down.',
+    body: 'The tube holds acid at <b>pH 3</b>. Count the red H⁺ — there are about 45 of them. Now take 1 part of it and top it up with 9 parts pure water: the same H⁺ ions, spread through ten times the volume.',
+    numeric: {
+      prompt: 'Predict the new pH after that ×10 dilution.',
+      answer: 4, tolerance: 0.001, unit: 'pH',
+      hintFor(v) {
+        if (Math.abs(v - 0.3) < 0.05) return 'You divided the pH by 10. But pH is not the amount of acid — it is a <i>position on a scale</i>. Diluting can only move it toward neutral (7), never past it.';
+        if (Math.abs(v - 2.7) < 0.05) return 'A tenth <i>off</i> the pH? Then a hundredfold dilution would only move it 0.2. Try a whole number.';
+        if (v < 3) return 'Wrong direction. You removed H⁺, so the liquid got <i>less</i> acidic — the marker must move toward 7, not away from it.';
+        if (v > 7) return 'Diluting with neutral water can never push an acid past neutral. The answer is between 3 and 7.';
+        if (v >= 12 && v <= 14) return 'That is ten times bigger, not ten times weaker — and pH stops at 14 anyway. Think about which direction "weaker acid" moves the marker.';
+        return 'Not quite. Try a whole number between 3 and 7 — then hit Dilute ×10 and see how far the marker actually moves.';
+      }
+    },
+    control: { type: 'dilute' },
+    actionHint: 'Now press Dilute ×10 and check yourself',
+    reveal: 'Ten times fewer H⁺ moved the pH by <b>exactly 1</b>. That is the rule you just derived: each step on the pH scale is a <b>factor of ten</b> in H⁺ concentration, not one unit of anything. pH is the exponent — pH 3 means [H⁺] = 10⁻³ mol/L.',
+    onEnter() { S.phTarget = 3; S.indicator = 'none'; S.showBar = true; S.trueScale = true; S.dripMode = false; resetDrip(); dilutions = []; }
+  },
+  {
+    title: 'Push it further.',
+    body: 'Put the tube away for a moment. Here is the same scale laid flat, with the H⁺ concentration written under every second mark.',
+    numeric: {
+      prompt: 'Stomach acid is pH 2. Blood is pH 7.4. How many times more H⁺ is in the stomach acid?',
+      answer: 251189, tolerance: 60000, unit: '×',
+      hintFor(v) {
+        if (Math.abs(v - 5.4) < 0.5) return 'That is the <i>difference</i> in pH, which is the number of factors of ten. Each one multiplies by 10, so you need 10 to that power.';
+        if (v < 1000) return 'Too small. 5.4 steps of ×10 each — that is 10⁵·⁴, which is bigger than any number you would guess by eye.';
+        if (v > 5e6) return 'Too big. 10⁵·⁴ is a few hundred thousand, not millions.';
+        return 'Not quite: 10^(7.4 − 2) = 10⁵·⁴ ≈ 250,000. Roughly a quarter of a million.';
+      }
+    },
+    reveal: 'A quarter of a million times. A scale that <i>looks</i> like it runs from 0 to 14 secretly spans a factor of a hundred trillion — which is exactly why anyone bothered to take the logarithm.',
+    onEnter() { S.phTarget = 3; S.indicator = 'none'; S.showBar = true; S.trueScale = true; S.dripMode = false; resetDrip(); }
+  },
+  {
+    title: 'A dye that tells you.',
+    body: 'You cannot see pH. <b>Phenolphthalein</b> is a dye that is colourless below about pH 8.3 and pink above it. The tube is sitting at <b>pH 5</b>.',
+    question: {
+      prompt: 'Drop phenolphthalein into this tube and it goes...',
+      pictorial: true,
+      choices: [svgTubeColour('pink'), svgTubeColour('clear'), svgTubeColour('fade')],
+      alts: ['pink', 'colourless', 'pink, then fading to colourless'],
+      correct: 1,
+      wrongHints: [
+        'pH 5 is below 8.3 — on the colourless side of its switch.',
+        '',
+        'The dye has one switch point, not a timer. It just sits on whichever side of 8.3 the liquid is.'
+      ]
+    },
+    control: { type: 'indicator' }, lockControls: true,
+    reveal: 'Add it and check. Nothing. Which raises the interesting question — <i>how much</i> does that tell you?',
+    onEnter() { S.phTarget = 5; S.indicator = 'none'; S.showBar = true; S.trueScale = false; S.dripMode = false; resetDrip(); }
+  },
+  {
+    title: 'How much does a colour know?',
+    body: 'Keep phenolphthalein in and slide the tube down to pH 1, then up to pH 5, then pH 8. Watch the liquid.',
+    question: {
+      prompt: 'pH 1, pH 5 and pH 8 all look identical. So a colourless phenolphthalein sample tells you...',
+      choices: [
+        'its pH is about 5',
+        'it is an acid',
+        'only that its pH is below ≈8.3 — nothing finer',
+        'nothing at all'
+      ],
+      correct: 2,
+      wrongHints: [
+        'Then pH 1 and pH 8 would have to look different. They do not. The dye cannot resolve inside its own colourless range.',
+        'pH 8 is a base, and it is colourless too. The dye\'s switch is at 8.3, not at 7 — it does not answer "acid or base".',
+        '',
+        'It does tell you something — it rules out everything above ≈8.3. Just nothing finer than that.'
+      ]
+    },
+    control: { type: 'indicator' },
+    reveal: 'An indicator is a <b>threshold detector</b>, not a meter. It reports which side of <i>its own</i> switch point you are on. Litmus flips near 7, phenolphthalein near 8.3 — different dyes, different questions.',
+    onEnter() { S.phTarget = 1; S.indicator = 'phenolphthalein'; S.showBar = true; S.trueScale = false; S.dripMode = false; resetDrip(); sawPink = false; sawClear = false; }
+  },
+  {
+    title: 'Find the switch yourself.',
+    body: 'The bar beside the tube now shows what phenolphthalein does across the whole scale. Hunt for the pH where the liquid flips.',
+    control: { type: 'ph' },
+    actionHint: 'Bracket it: get the tube pink, then colourless again',
+    requiresAction: () => sawPink && sawClear,
+    numeric: {
+      prompt: 'To one decimal place, where does it change?',
+      answer: 8.3, tolerance: 0.45, unit: 'pH',
+      hintFor(v) {
+        if (Math.abs(v - 7) < 0.6) return 'Close, but no — 7 is where <i>water</i> is neutral. The dye has no idea where neutral is; its switch sits somewhere else. Narrow it down with the slider.';
+        if (v < 7) return 'Too low — it is still colourless up there. Push the slider higher.';
+        if (v > 9.5) return 'Too high — it has already gone pink well before that. Come back down.';
+        return 'Not quite. Step the slider by 0.5 through the range where it flips.';
+      }
+    },
+    reveal: 'About <b>8.3</b> — deliberately <i>not</i> 7. Universal indicator gets a whole rainbow by mixing several dyes with switch points spread across the scale: each one flips somewhere different, and the blend is the colour you read.',
+    onEnter() { S.phTarget = 5; S.indicator = 'phenolphthalein'; S.showBar = true; S.trueScale = false; S.dripMode = false; resetDrip(); sawPink = false; sawClear = false; }
+  },
+  {
+    title: 'Fight an acid with a base.',
+    body: 'The tube now holds a strong alkali at <b>pH 13</b>, and a burette above it drips in strong acid at pH 1. 25 mL in the tube, up to 40 mL of acid to add.',
+    question: {
+      prompt: 'Before you open the tap — pick the shape of pH (up) against acid added (across).',
+      pictorial: true,
+      choices: [
+        svgCurve('M15 12 L100 58'),
+        svgCurve('M15 12 C 38 15, 46 19, 54 35 C 62 51, 72 56, 100 58'),
+        svgCurve('M15 12 C 21 40, 26 51, 37 55 C 58 59, 80 58, 100 60')
+      ],
+      alts: [
+        'straight down, in a steady line',
+        'barely moves, then plunges through neutral, then flattens out again',
+        'plunges immediately, then creeps down'
+      ],
+      correct: 1,
+      wrongHints: [
+        'A straight line would need the pH to be proportional to acid added. But pH counts <i>factors of ten</i> — so the first drops, which cancel a huge OH⁻ excess, hardly move it at all.',
+        '',
+        'At the start there is a vast excess of OH⁻. The first few mL of acid cancel only a tiny fraction of it, so almost nothing happens at first.'
+      ]
+    },
+    control: { type: 'drip' }, lockControls: true,
+    actionHint: 'Start the drip and watch the curve build',
+    reveal: 'The cliff is where H⁺ and OH⁻ nearly cancel. Near that point one drop swings the pH by several units — because several units means several <b>factors of ten</b>, and when almost nothing is left, ten times almost nothing is easy to add.',
+    onEnter() {
+      S.phTarget = 13; S.tPh = 1; S.indicator = 'none'; S.showBar = true; S.trueScale = false;
+      S.dripMode = true; S.showGraph = true; resetDrip();
+    }
+  },
+  {
+    title: 'Catch the moment.',
+    body: 'Phenolphthalein is back in the tube — pink, because pH 13 is above its switch. Reset the burette and drip acid in until the pink <i>just</i> disappears, then stop.',
+    control: { type: 'drip' },
+    actionHint: 'Drip until the pink vanishes, then pause',
+    requiresAction: () => dripStarted && S.Vt > 0 && currentPH() < 8.3,
+    numeric: {
+      prompt: 'What pH is the tube at the instant the colour goes?',
+      answer: 8.3, tolerance: 0.9, unit: 'pH',
+      hintFor(v) {
+        if (Math.abs(v - 7) < 0.5) return 'Not 7. The dye does not know where neutral is — it flips at its own switch point, the one you measured two steps ago.';
+        return 'Read the pH box above at the moment the pink goes. It is the same number you found for the switch.';
+      }
+    },
+    reveal: 'Its switch sits <b>inside the cliff</b>. The dye that was useless for measuring pH is perfect for catching a crossing: on that near-vertical stretch, "below 8.3" and "above 8.3" are one drop apart, so a yes/no dye reads out an exact volume. A bad meter can still be a superb detector.',
+    onEnter() {
+      S.phTarget = 13; S.tPh = 1; S.indicator = 'phenolphthalein'; S.showBar = true;
+      S.trueScale = false; S.dripMode = true; S.showGraph = true; resetDrip();
+    }
+  },
+  {
+    title: 'What you worked out.',
+    body: 'Three things, none of them stated before you had already seen them:',
+    reveal: '<b>1.</b> Acid vs base is a tilt between H⁺ and OH⁻; neutral is a tie, not an emptiness.<br><b>2.</b> pH is an <i>exponent</i> — one step is a factor of ten, so 0–14 hides a range of 10¹⁴.<br><b>3.</b> An indicator answers one yes/no question about its own switch point. That makes it a poor meter and an excellent endpoint detector — which is why the titration works at all.',
+    control: { type: 'drip' },
+    onEnter() { /* leave the apparatus exactly where they left it */ }
+  }
+];
+let phTouched = false;
+
+/* Framing, one row per step, kept as a table so the whole visual arc is
+   readable in one place: right inside the liquid while the beats are about
+   ions → back off to take in the pH strip → square on the liquid for the
+   colour beats → a flat 2D ruler for the beat that is pure arithmetic →
+   the full bench once there is a burette to hang.
+   stand: bench grid + clamp stand visible (apparatus, only when it's needed). */
+const FRAMING = [
+  { shot: 'bench',  scene: '3d',     stand: true },   // trailer: the full rig
+  { shot: 'ions',   scene: '3d',     stand: false },
+  { shot: 'ions',   scene: '3d',     stand: false },
+  { shot: 'ions',   scene: '3d',     stand: false },
+  { shot: 'scale',  scene: '3d',     stand: false },
+  { shot: 'scale',  scene: '3d',     stand: false },
+  { shot: 'scale',  scene: 'ladder', stand: false },
+  { shot: 'colour', scene: '3d',     stand: false },
+  { shot: 'colour', scene: '3d',     stand: false },
+  { shot: 'colour', scene: '3d',     stand: false },
+  { shot: 'bench',  scene: '3d',     stand: true },
+  { shot: 'bench',  scene: '3d',     stand: true },
+  { shot: 'bench',  scene: '3d',     stand: true }
+];
+
+const N_STEPS = tourSteps.length;
+tourSteps.forEach((s, i) => { s.label = 'Step ' + (i + 1) + ' of ' + N_STEPS; });
+
+/* ---------- panel rendering ---------- */
+function primaryLabel() {
+  const s = tourSteps[tourStep];
+  if (s.reveal && !tourAnswered.has('reveal:' + tourStep)) return 'Reveal';
+  return tourStep === N_STEPS - 1 ? 'Done' : 'Continue';
+}
+
+function renderQuestion(q) {
+  const pics = !!q.pictorial;
+  return '<div class="question" id="stepQuestion">' +
+    '<p class="q-prompt">' + q.prompt + '</p>' +
+    '<div class="q-choices' + (pics ? ' pics' : '') + '">' + q.choices.map((c, i) =>
+      '<button class="q-choice" title="' + ((q.alts && q.alts[i]) || '') + '" aria-label="' +
+      ((q.alts && q.alts[i]) || ('option ' + (i + 1))) +
+      '" onclick="tourAnswerQuestion(' + i + ')">' + c + '</button>').join('') + '</div>' +
+    '<div class="q-feedback" id="qFeedback"></div></div>';
+}
+/* A re-render is triggered by every control the learner touches (and by the
+   frame loop when a gate opens). Without carrying these two across, typing
+   "4", nudging a control and coming back would silently wipe the answer and
+   the feedback that was being read. */
+let numDraft = '', numFeedback = '';
+function renderNumeric(q) {
+  return '<div class="question" id="stepQuestion">' +
+    '<p class="q-prompt">' + q.prompt + '</p>' +
+    '<div class="num-row">' +
+    '<input id="numAnswer" type="text" inputmode="decimal" autocomplete="off" placeholder="?" ' +
+    'value="' + numDraft.replace(/"/g, '&quot;') + '" oninput="tourNumDraft(this.value)" ' +
+    'onkeydown="if (event.key === \'Enter\') tourCheckNumeric()">' +
+    (q.unit ? '<span class="num-unit">' + q.unit + '</span>' : '') +
+    '<button class="nav-btn control-btn" onclick="tourCheckNumeric()">Check</button>' +
+    '</div><div class="q-feedback' + (numFeedback ? ' shown' : '') + '" id="qFeedback">' +
+    numFeedback + '</div></div>';
+}
+/* The dilution ladder is a record of the ×10 beat and belongs to it alone —
+   left unscoped it trailed every later step to the end of the tour. */
+function renderLadder() {
+  if (!dilutions.length || tourStep !== 5) return '';
+  return '<div class="ladder"><div><span>H⁺ concentration</span><span>pH</span></div>' +
+    dilutions.map(d => '<div><span>' + d.c + ' mol/L</span><span><b>' + d.ph + '</b></span></div>').join('') +
+    '</div>';
+}
+
+/* Controls accumulate; `ph` retires the coarse `substance` picker it replaces. */
+const CTRL_NAME = { substance: 'Liquid', ph: 'Tube pH', dilute: '', indicator: 'Indicator', drip: '' };
+function unlockedControls() {
+  const seen = [];
+  for (let i = 0; i <= tourStep; i++) {
+    const c = tourSteps[i].control;
+    if (c && seen.indexOf(c.type) < 0) seen.push(c.type);
+  }
+  if (seen.indexOf('ph') >= 0) {
+    const k = seen.indexOf('substance');
+    if (k >= 0) seen.splice(k, 1);
+  }
+  // the flat-ruler beat has no vessel on screen, so controls that act on the
+  // tube would be pointing at nothing — hide them for that beat only
+  if (S.scene === 'ladder') return seen.filter(t => t !== 'ph' && t !== 'dilute' && t !== 'indicator' && t !== 'drip');
+  return seen;
+}
+/* What is actually available to touch right now — panel tray AND the clickable
+   objects in the scene read from this, so a locked control cannot be reached by
+   going around the panel and clicking the bottle instead. */
+function trayTypes() {
+  const s = tourSteps[tourStep];
+  let types = unlockedControls();
+  // Never hand over the control that would answer the question still on screen:
+  // on the soap, phenolphthalein and titration beats the prediction has to be
+  // committed before the tool that settles it appears.
+  if (s.lockControls && s.control && s.question && !tourAnswered.has(tourStep)) {
+    types = types.filter(t => t !== s.control.type);
+  }
+  return types;
+}
+function renderTray() {
+  const s = tourSteps[tourStep];
+  const types = trayTypes();
+  if (!types.length) return '';
+  const pending = !actionSatisfied();
+  const isNew = t => !!(s.control && s.control.type === t && (pending || !tourAnswered.has(tourStep)));
+  return '<div class="control-tray">' + types.map(t =>
+    '<div class="ctrl-row">' +
+    (CTRL_NAME[t] ? '<span class="ctrl-name">' + CTRL_NAME[t] + '</span>' : '') +
+    '<div class="ctrl-slot ' + (isNew(t) ? 'ctrl-new' : '') + '">' + renderControl(t) + '</div></div>').join('') +
+    '</div>';
+}
+const SUBSTANCES = [['water', 'Water', 7], ['lemon', 'Lemon juice', 2.5], ['soap', 'Soap', 10]];
+function renderControl(t) {
+  if (t === 'substance') {
+    return '<div class="inline-control seg">' + SUBSTANCES.map(s =>
+      '<button class="seg-btn' + (Math.abs(S.phTarget - s[2]) < 0.01 ? ' active' : '') +
+      '" onclick="tourSetSubstance(' + s[2] + ')">' + s[1] + '</button>').join('') + '</div>';
+  }
+  if (t === 'ph') {
+    return '<div class="inline-control ph-slider">' +
+      '<input type="range" min="0.5" max="13.5" step="0.1" value="' + S.phTarget +
+      '" oninput="tourSetPH(this.value)" onchange="renderTourPanel()"' + (S.dripMode ? ' disabled' : '') + '>' +
+      '<span class="sv" id="phSliderVal">' + S.phTarget.toFixed(1) + '</span></div>';
+  }
+  if (t === 'dilute') {
+    return '<div class="inline-control seg">' +
+      '<button class="seg-btn" onclick="tourDilute()">💧 Dilute ×10</button>' +
+      '<button class="seg-btn" onclick="tourUndilute()">⟲ Back to pH 3</button></div>';
+  }
+  if (t === 'indicator') {
+    const universal = tourStep >= 9;   // unlocked once the switch-point step has explained blends
+    const opts = [['none', 'None'], ['litmus', 'Litmus'], ['phenolphthalein', 'Phenolph.']];
+    if (universal) opts.push(['universal', 'Universal']);
+    return '<div class="inline-control seg">' + opts.map(o =>
+      '<button class="seg-btn' + (S.indicator === o[0] ? ' active' : '') +
+      '" onclick="tourSetIndicator(\'' + o[0] + '\')">' + o[1] + '</button>').join('') + '</div>';
+  }
+  if (t === 'drip') {
+    return '<div class="inline-control seg">' +
+      '<button class="seg-btn' + (S.dripping ? ' active' : '') + '" onclick="tourToggleDrip()">' +
+      (S.dripping ? '⏸ Pause' : '▶ Drip acid in') + '</button>' +
+      '<button class="seg-btn" onclick="tourResetDrip()">⟲ Refill</button></div>';
+  }
+  return '';
+}
+
+/* Gates latch. "Drip until the pink vanishes" was satisfied the moment the pink
+   vanished; if the learner then hits Refill (or keeps dripping past the point)
+   an unlatched gate would snap shut again and throw away the answer they were
+   part-way through typing. */
+const actionLatched = new Set();
+function actionSatisfied() {
+  const s = tourSteps[tourStep];
+  if (!s.requiresAction) return true;
+  if (actionLatched.has(tourStep)) return true;
+  if (s.requiresAction()) { actionLatched.add(tourStep); return true; }
+  return false;
+}
+
+function renderTourPanel() {
+  const s = tourSteps[tourStep];
+  const answered = tourAnswered.has(tourStep);
+  const needsAction = !actionSatisfied();
+  const needsQuestion = !needsAction && !!(s.question && !answered);
+  const needsNumeric = !needsAction && !!(s.numeric && !answered);
+  const gate = needsQuestion || needsNumeric;
+  const revealed = tourAnswered.has('reveal:' + tourStep);
+  const needsReveal = !gate && !needsAction && !!(s.reveal && !revealed);
+
+  let html = '<h2>' + s.title + '</h2><p>' + s.body + '</p>';
+  if (needsAction && s.actionHint) html += '<p class="pick-hint">' + s.actionHint + '</p>';
+  html += renderLadder();
+  if (needsQuestion) html += renderQuestion(s.question);
+  else if (needsNumeric) html += renderNumeric(s.numeric);
+  else if (s.reveal) html += '<div class="reveal' + (revealed ? ' shown' : '') + '">' + s.reveal + '</div>';
+  // A step whose action *verifies* a prediction (rather than gating it) shows
+  // its hint once the prediction is in — "now go check yourself".
+  if (!gate && !needsAction && s.actionHint && !s.requiresAction) html += '<p class="pick-hint">' + s.actionHint + '</p>';
+
+  const label = primaryLabel();
+  const disabled = (needsAction || (tourStep === N_STEPS - 1 && !needsReveal)) ? 'disabled' : '';
+  if (!gate && !needsAction) {
+    html += '<button class="nav-btn continue-btn' + (needsReveal ? ' reveal-mode' : '') +
+      '" onclick="tourPrimary()" ' + disabled + '>' + label + '</button>';
+  }
+  const nextBlocked = gate || needsAction || tourStep === N_STEPS - 1;
+
+  const ph = currentPH();
+  // on the flat-ruler beat there is no tube on screen, so a live tube readout
+  // would be pointing at nothing
+  const readouts = (S.showBar && S.scene !== 'ladder') ? '<div class="readouts">' +
+    '<div class="ro"><span class="k">pH</span><span class="v" id="roPH">' + ph.toFixed(1) + '</span></div>' +
+    '<div class="ro"><span class="k">[H⁺] mol/L</span><span class="v" id="roConc">' + concText(ph) + '</span></div>' +
+    '<div class="ro"><span class="k">Reads as</span><span class="v" id="roClass" style="font-size:13px">' +
+    classify(ph) + '</span></div></div>' : '';
+
+  tourPanel.innerHTML =
+    '<div class="panel-head">' +
+      '<div class="head-row">' +
+        '<button class="foot-btn" onclick="tourNav(-1)" ' + (tourStep === 0 ? 'disabled' : '') + '>‹ Prev</button>' +
+        '<div class="step-label">' + s.label + '</div>' +
+        '<button class="foot-btn" onclick="tourNav(1)" ' + (nextBlocked ? 'disabled' : '') + '>Next ›</button>' +
+      '</div>' +
+      '<div class="progress"><span style="width:' + ((tourStep + 1) / N_STEPS * 100).toFixed(1) + '%"></span></div>' +
+      readouts +
+    '</div>' +
+    '<div class="panel-scroll">' + html + '</div>' +
+    renderTray();
+}
+window.renderTourPanel = renderTourPanel;
+
+/* [H+] in scientific notation — this is where the "pH is an exponent" claim
+   is actually visible: the mantissa barely moves, the exponent counts. */
+const SUP = { '-': '⁻', '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹' };
+function concText(ph) {
+  const e = Math.floor(-ph), m = Math.pow(10, -ph - e);
+  const exp = String(e).split('').map(c => SUP[c]).join('');
+  return m.toFixed(1) + '×10<small>' + exp + '</small>';
+}
+
+function enterStep(i) {
+  tourStep = i;
+  const f = FRAMING[i] || FRAMING[FRAMING.length - 1];
+  S.scene = f.scene; S.showStand = f.stand;
+  setShot(f.shot);
+  tourSteps[i].onEnter();
+  if (!S.dripMode) { S.showGraph = false; }
+  numDraft = ''; numFeedback = '';
+  renderTourPanel();
+}
+
+/* Answering IS the payoff-earning action, so the reveal opens immediately;
+   a step with no reveal advances on its own after the confirmation beat. */
+function answerStep() {
+  const s = tourSteps[tourStep];
+  tourAnswered.add(tourStep);
+  if (s.reveal) tourAnswered.add('reveal:' + tourStep);
+  if (!s.reveal && tourStep < N_STEPS - 1) {
+    const from = tourStep;
+    setTimeout(() => { if (tourStep === from) enterStep(from + 1); }, 620);
+  }
+}
+function flashWrong(msg, el, sticky) {
+  if (sticky) numFeedback = msg;
+  const fb = document.getElementById('qFeedback');
+  if (fb) { fb.innerHTML = msg; fb.classList.add('shown'); }
+  if (el) { el.classList.add('wrong-pick'); setTimeout(() => { if (el) el.classList.remove('wrong-pick'); }, 350); }
+}
+window.tourNumDraft = function (v) { numDraft = v; };
+
+window.tourAnswerQuestion = function (i) {
+  const q = tourSteps[tourStep].question;
+  if (i === q.correct) { answerStep(); renderTourPanel(); return; }
+  const hint = (q.wrongHints && q.wrongHints[i]) || 'Not quite — try again.';
+  flashWrong(hint, document.querySelectorAll('.q-choice')[i]);
+};
+
+window.tourCheckNumeric = function () {
+  const q = tourSteps[tourStep].numeric;
+  const el = document.getElementById('numAnswer');
+  if (el) numDraft = el.value;
+  const v = parseFloat(String(numDraft).replace(/[, ]/g, '').replace(/[^0-9.\-eE]/g, ''));
+  if (isFinite(v) && Math.abs(v - q.answer) <= (q.tolerance === undefined ? 0.05 : q.tolerance)) {
+    numFeedback = ''; answerStep(); renderTourPanel(); return;
+  }
+  const hint = (isFinite(v) && q.hintFor) ? q.hintFor(v) : 'Enter a number.';
+  flashWrong(hint, el, true);
+};
+
+window.tourSetSubstance = function (ph) { S.phTarget = ph; renderTourPanel(); };
+window.tourSetPH = function (v) {
+  S.phTarget = parseFloat(v);
+  phTouched = true;
+  const lbl = document.getElementById('phSliderVal');
+  if (lbl) lbl.textContent = S.phTarget.toFixed(1);
+  if (S.indicator === 'phenolphthalein') { if (S.phTarget > 8.3) sawPink = true; else sawClear = true; }
+};
+window.tourDilute = function () {
+  if (S.phTarget >= 6) return;
+  const before = S.phTarget;
+  S.phTarget = Math.min(6, Math.round(S.phTarget) + 1);
+  dilutions.push({ c: '10' + supOf(-Math.round(before)) + ' → 10' + supOf(-Math.round(S.phTarget)), ph: Math.round(before) + ' → ' + Math.round(S.phTarget) });
+  renderTourPanel();
+};
+window.tourUndilute = function () { S.phTarget = 3; dilutions = []; renderTourPanel(); };
+function supOf(n) { return String(n).split('').map(c => SUP[c]).join(''); }
+
+window.tourSetIndicator = function (v) {
+  S.indicator = v;
+  if (v === 'phenolphthalein') { if (currentPH() > 8.3) sawPink = true; else sawClear = true; }
+  renderTourPanel();
+};
+window.tourToggleDrip = function () {
+  S.dripping = !S.dripping;
+  if (S.dripping) dripStarted = true;
+  renderTourPanel();
+};
+window.tourResetDrip = function () { resetDrip(); renderTourPanel(); };
+
+window.tourPrimary = function () {
+  const s = tourSteps[tourStep];
+  if (s.reveal && !tourAnswered.has('reveal:' + tourStep)) {
+    tourAnswered.add('reveal:' + tourStep);
+    renderTourPanel();
+    return;
+  }
+  if (tourStep < N_STEPS - 1) enterStep(tourStep + 1);
+};
+window.tourNav = function (dir) { enterStep(Math.max(0, Math.min(N_STEPS - 1, tourStep + dir))); };
+
+/* A step can become satisfied by something the frame loop notices (the drip
+   crossing the endpoint), so gates are re-checked once per frame rather than
+   only on click. */
+let gateWas = null;
+function pollGate() {
+  const key = tourStep + ':' + !actionSatisfied();
+  if (gateWas === null) { gateWas = key; return; }
+  if (key !== gateWas) { gateWas = key; renderTourPanel(); }
+}
+
+/* ---------- frame ---------- */
+let lastT = 0, ladderAmt = 0, trailerPause = 0;
+function frame(tms) {
+  const t = tms / 1000, dt = Math.min(t - lastT, 0.04); lastT = t;
+
+  if (S.dripMode) {
+    if (S.dripping && S.Vt < VT_MAX) {
+      // Real strong-acid/strong-base equivalence points are a near step
+      // function in volume: at these concentrations the pH swing from 10 to
+      // 4 happens inside ~0.001 mL, i.e. well under one animation frame at a
+      // constant mL/s rate — which is why a constant drip rate reads as
+      // "frozen" right up until it silently blows through the whole
+      // phenolphthalein range between two frames. Real titration technique
+      // fixes this by slowing to dropwise near the endpoint; do the same
+      // here — ramp the flow rate down as the tap approaches the analytic
+      // equivalence volume, then back up once past it. This only changes
+      // how fast real time consumes volume; the pH-vs-volume curve itself
+      // (what the titration graph plots and beat 10 asks the learner to
+      // predict) is untouched.
+      const rate = dripRate();
+      S.Vt = Math.min(VT_MAX, S.Vt + rate * dt);
+      dropTimer -= dt;
+      if (dropTimer <= 0) { drops.push({ y: TIP_Y }); dropTimer = Math.max(0.08, 0.5 / Math.max(rate, 0.05)); }
+    }
+    if (S.Vt >= VT_MAX && S.dripping) { S.dripping = false; renderTourPanel(); }
+    // The trailer beat is a loop, not a one-shot: once the titration finishes
+    // (or if the learner backs into slide 0 after it already finished), pause
+    // a beat on the flipped colour then restart the drip from scratch so the
+    // reaction is always visibly running while they sit here.
+    if (tourStep === 0 && !S.dripping && S.Vt >= VT_MAX) {
+      trailerPause += dt;
+      if (trailerPause > 1.4) { trailerPause = 0; resetDrip(); S.dripping = true; renderTourPanel(); }
+    } else {
+      trailerPause = 0;
+    }
+  }
+  const ph = currentPH();
+  // ease the displayed pH so the marker, the colour and the ion counts glide
+  phDisp += (ph - phDisp) * (1 - Math.exp(-dt * 7));
+  if (Math.abs(ph - phDisp) < 0.005) phDisp = ph;
+
+  const level = S.dripMode ? Math.min(VESSEL.y1 - 0.35, VESSEL.level + 0.018 * S.Vt) : VESSEL.level;
+  for (let i = drops.length - 1; i >= 0; i--) {
+    drops[i].y -= 3.2 * dt;
+    if (drops[i].y <= level) drops.splice(i, 1);
+  }
+
+  // Two counting laws. The default is compressed (10^(Δ/2.6)) so that both ions
+  // stay visible across the whole scale. During the dilution beats it switches
+  // to the honest one — a true factor of ten per pH unit, anchored so pH 3
+  // gives ~45 dots — because "count them: forty-five, then five, then none" IS
+  // the argument that one step is ×10.
+  let nH, nOH;
+  if (S.trueScale) {
+    nH = Math.max(0, Math.min(50, Math.round(45 * Math.pow(10, 3 - phDisp))));
+    nOH = Math.max(0, Math.min(50, Math.round(45 * Math.pow(10, phDisp - 11))));
+  } else {
+    nH = Math.max(0, Math.min(50, Math.round(6 * Math.pow(10, (7 - phDisp) / 2.6))));
+    nOH = Math.max(0, Math.min(50, Math.round(6 * Math.pow(10, (phDisp - 7) / 2.6))));
+  }
+
+  const hR = 0.09, oR = 0.09, wR = 0.08;
+  swarm.want('H+', { n: nH, radius: hR, speed: 0.8 });
+  swarm.want('OH-', { n: nOH, radius: oR, speed: 0.7 });
+  swarm.want('H2O', { n: 30, radius: wR, speed: 0.5 });
+  swarm.setRegion({ y1: level - 0.1 });
+  swarm.step(dt);
+
+  // The trailer beat turns on its own so the rig reads as a 3D object without
+  // the learner having to touch anything; driven through camT so it composes
+  // with the settling ease rather than fighting it.
+  if (tourStep === 0) { camT.yaw += dt * 0.25; if (!camSettling) eng.cam.yaw = camT.yaw; }
+  stepCamera(dt);
+  // the vessel and the flat ruler cross-fade rather than cutting
+  ladderAmt += ((S.scene === 'ladder' ? 1 : 0) - ladderAmt) * (1 - Math.exp(-dt * 5));
+  if (ladderAmt < 0.004) ladderAmt = 0;
+  if (ladderAmt > 0.996) ladderAmt = 1;
+
+  ctx.clearRect(0, 0, W(), H());
+  // opaque left panel → shift the projection centre into the free strip
+  eng.begin(W() + panelW(), H());
+
+  if (S.showStand) for (let g = -4; g <= 4.01; g += 2) {
+    eng.line([[g, BENCH, -4], [g, BENCH, 4]], { color: '#eef2f7', width: 1.5 });
+    eng.line([[-4, BENCH, g], [4, BENCH, g]], { color: '#eef2f7', width: 1.5 });
+  }
+
+  const clampY = VESSEL.y1 - 0.7;
+  const clampY2 = BUR.y0 + 0.15;
+  const rodBottom = -2.45, rodTop = (S.dripMode ? clampY2 : clampY) + 0.4;
+  const baseX0 = -2.75, baseX1 = -0.4;
+  const baseHalfX = (baseX1 - baseX0) / 2, baseCx = (baseX0 + baseX1) / 2;
+  if (S.showStand) {
+    eng.box([baseCx, BENCH + 0.06, 0], baseHalfX, 0.06, 0.55, STAND_DARK, { stroke: INK, strokeWidth: 1 });
+    eng.box([-2.2, (rodBottom + rodTop) / 2, 0], 0.06, (rodTop - rodBottom) / 2, 0.06, STAND, { stroke: INK, strokeWidth: 1 });
+    const ringR = VESSEL.r + 0.07;
+    eng.box([(-2.2 - ringR) / 2, clampY, 0], (2.2 - ringR) / 2, 0.05, 0.05, STAND, { stroke: INK, strokeWidth: 1 });
+    eng.line(circle3(clampY, VESSEL.r + 0.07), { color: STAND_DARK, width: 6 });
+  }
+
+  if (S.dripMode && S.showStand) {
+    const ringR2 = BUR.r + 0.06;
+    eng.box([(-2.2 - ringR2) / 2, clampY2, 0], (2.2 - ringR2) / 2, 0.05, 0.05, STAND, { stroke: INK, strokeWidth: 1 });
+    eng.line(circle3(clampY2, ringR2), { color: STAND_DARK, width: 5 });
+    drawBeaker(eng, { r: BUR.r, y0: BUR.y0, y1: BUR.y1, level: buretteLevel(), liquid: 'rgba(160,190,225,0.45)' });
+    eng.box([0, BUR.y0 - 0.15, 0], 0.11, 0.15, 0.11, '#334155', { stroke: INK, strokeWidth: 1.5 });
+    if (S.labels) eng.label([0, BUR.y1 + 0.35, 0], 'acid, pH ' + S.tPh.toFixed(1), { color: '#475569', size: 15, lift: 3 });
+    for (const d of drops) eng.sphere([0, d.y, 0], 0.06, '#60a5fa');
+  }
+
+  drawTestTube(eng, Object.assign({}, VESSEL, { level, liquid: liquidColour(phDisp) }));
+
+  for (const pt of swarm.list('H2O')) drawMolecule(eng, pt.p, pt.v, MOL_H2O, { scale: 1 });
+  for (const pt of swarm.list('H+')) {
+    eng.sphere(pt.p, hR, H_COL, S.labels ? { label: 'H⁺', stroke: 'rgba(26,26,46,0.3)', strokeWidth: 1.5 } : {});
+  }
+  for (const pt of swarm.list('OH-')) {
+    eng.sphere(pt.p, oR, OH_COL, S.labels ? { label: 'OH⁻', stroke: 'rgba(26,26,46,0.3)', strokeWidth: 1.5 } : {});
+  }
+
+  if (S.indicator === 'litmus') {
+    const turned = phDisp < 6.5;
+    const baseCol = '#2563eb', changedCol = '#e63946';
+    const sv = sideVec(eng);
+    const sx = sv[0] * 0.55, sz = sv[2] * 0.55;
+    const halfW = 0.14;
+    const stripTop = VESSEL.y1 + 0.6, stripBottom = VESSEL.y0 + 0.75;
+    const submergedY = level - 0.05;
+    const corner = (y, sign) => [sx + sv[0] * halfW * sign, y, sz + sv[2] * halfW * sign];
+    eng.poly([corner(stripTop, -1), corner(stripTop, 1), corner(submergedY, 1), corner(submergedY, -1)],
+      baseCol, { stroke: 'rgba(26,26,46,0.35)', strokeWidth: 1.5 });
+    eng.poly([corner(submergedY, -1), corner(submergedY, 1), corner(stripBottom, 1), corner(stripBottom, -1)],
+      turned ? changedCol : baseCol, { stroke: 'rgba(26,26,46,0.35)', strokeWidth: 1.5 });
+    if (S.labels) eng.label([sx, stripTop + 0.3, sz], 'litmus paper', { color: '#475569', size: 15, lift: 2 });
+  }
+
+  // Once the ladder has (almost) fully taken over, drop the 3D layer
+  // outright rather than merely fading it to near-zero alpha — a queued
+  // scene that's *drawn* at alpha≈0 can still leave rounding/antialiasing
+  // residue behind text and hard edges, which is exactly the "still
+  // faintly visible under the ruler's numbers" symptom. Discarding the
+  // queued primitives entirely removes that possibility.
+  const show3D = ladderAmt < 0.999;
+  if (S.showBar && show3D) drawPHBarScene(phDisp);
+
+  if (show3D) {
+    ctx.save();
+    ctx.globalAlpha = 1 - ladderAmt;
+    eng.flush(ctx);
+    ctx.restore();
+  } else {
+    eng.begin(W() + panelW(), H()); // discard this frame's queued 3D primitives without painting them
+  }
+
+  if (S.dripMode && S.showGraph && show3D) {
+    ctx.save(); ctx.globalAlpha = 1 - ladderAmt;
+    drawTitrationGraph(ph);
+    ctx.restore();
+  }
+  if (ladderAmt > 0) drawLadder2D(ladderAmt);
+
+  // live readouts, updated in place (a full re-render would fight the slider)
+  if (S.showBar) {
+    const a = document.getElementById('roPH'), b = document.getElementById('roConc'), c = document.getElementById('roClass');
+    if (a) a.textContent = ph.toFixed(1);
+    if (b) b.innerHTML = concText(ph);
+    if (c) c.textContent = classify(ph);
+  }
+  pollGate();
+
+  requestAnimationFrame(frame);
+}
+
+enterStep(0);
+snapShot();   // open already framed on the trailer shot, not easing in from the default pose
+window.BOOT_DONE = true;
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

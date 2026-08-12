@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Geometric Series — Proof Without Words</title>
+<link rel="icon" type="image/svg+xml" href="img/favicon.svg">
+<link rel="apple-touch-icon" href="img/favicon-180.png">
+<style>
+    body, html {
+        margin: 0;
+        padding: 0;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        background-color: #ffffff;
+        font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+        color: #1e293b;
+    }
+
+    canvas { display: block; }
+
+    #ui-layer {
+        position: absolute;
+        top: 20px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(255, 255, 255, 0.95);
+        backdrop-filter: blur(8px);
+        padding: 10px 18px;
+        border-radius: 16px;
+        box-shadow: 0 10px 25px -5px rgba(0,0,0,0.08), 0 8px 10px -6px rgba(0,0,0,0.04);
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 14px;
+        z-index: 10;
+        border: 1px solid #e2e8f0;
+    }
+
+    .divider {
+        width: 1px;
+        height: 26px;
+        background-color: #e2e8f0;
+    }
+
+    #ui-layer button {
+        width: auto;
+        height: 36px;
+        padding: 0 14px;
+        border: none;
+        border-radius: 10px;
+        cursor: pointer;
+        font-family: 'Segoe UI', sans-serif;
+        font-weight: 700;
+        font-size: 13px;
+        transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #f8fafc;
+        color: #334155;
+        border: 1px solid #cbd5e1;
+    }
+    #ui-layer button:active { transform: scale(0.94); }
+
+    .btn-primary { background: #ede9fe; color: #6F2DA8; border: 1px solid #6F2DA8; }
+    .btn-primary.active { background: #6F2DA8; color: #fff; }
+
+    .slider-container {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .slider-label {
+        font-family: 'Segoe UI', sans-serif;
+        font-size: 11px;
+        font-weight: 700;
+        color: #64748b;
+        display: flex;
+        flex-direction: column;
+        line-height: 1.1;
+        min-width: 58px;
+    }
+
+    input[type=range] {
+        width: 130px;
+        cursor: pointer;
+        accent-color: #6F2DA8;
+    }
+
+    #readout {
+        position: absolute;
+        top: 20px;
+        right: 20px;
+        background: rgba(255, 255, 255, 0.95);
+        backdrop-filter: blur(8px);
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 12px 18px;
+        font-family: 'Segoe UI', sans-serif;
+        font-size: 13px;
+        color: #334155;
+        z-index: 10;
+        text-align: right;
+        min-width: 190px;
+    }
+
+    #readout .sum-val {
+        font-weight: 700;
+        font-size: 22px;
+        color: #6F2DA8;
+        font-variant-numeric: tabular-nums;
+    }
+
+    #readout .sub {
+        font-size: 12px;
+        color: #64748b;
+        margin-top: 2px;
+    }
+
+    #proof-box {
+        position: absolute;
+        top: 130px;
+        right: 20px;
+        background: rgba(255, 255, 255, 0.97);
+        backdrop-filter: blur(8px);
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 14px 18px;
+        font-family: 'Segoe UI', sans-serif;
+        font-size: 14px;
+        color: #334155;
+        z-index: 10;
+        min-width: 190px;
+        display: none;
+        line-height: 1.7;
+    }
+    #proof-box.shown { display: block; }
+    #proof-box .eq {
+        font-family: 'Cambria Math', 'Times New Roman', serif;
+        font-size: 16px;
+        color: #1e293b;
+    }
+    #proof-box .eq .accent { color: #6F2DA8; font-weight: 700; }
+    #proof-box .cond {
+        margin-top: 8px;
+        padding-top: 8px;
+        border-top: 1px solid #e2e8f0;
+        font-size: 12px;
+        color: #64748b;
+    }
+
+    #tour-panel {
+        position: absolute;
+        left: 24px;
+        bottom: 24px;
+        max-width: 380px;
+        background: rgba(255, 255, 255, 0.97);
+        backdrop-filter: blur(8px);
+        border: 1px solid #e2e8f0;
+        border-radius: 16px;
+        box-shadow: 0 10px 25px -5px rgba(0,0,0,0.12), 0 8px 10px -6px rgba(0,0,0,0.06);
+        padding: 18px 20px;
+        z-index: 20;
+        font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+    }
+
+    #tour-panel .step-label {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        color: #6F2DA8;
+        text-transform: uppercase;
+        margin-bottom: 4px;
+    }
+
+    #tour-panel h2 {
+        font-size: 17px;
+        margin: 0 0 8px;
+        color: #1e293b;
+    }
+
+    #tour-panel p {
+        font-size: 14px;
+        line-height: 1.5;
+        color: #475569;
+        margin: 0 0 12px;
+    }
+
+    #tour-panel .predict-row {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 12px;
+        flex-wrap: wrap;
+    }
+
+    #tour-panel .predict-btn {
+        width: auto;
+        height: auto;
+        padding: 7px 12px;
+        font-family: 'Segoe UI', sans-serif;
+        font-style: normal;
+        font-weight: 600;
+        font-size: 13px;
+        background: #f8fafc;
+        color: #334155;
+        border: 1px solid #cbd5e1;
+        border-radius: 8px;
+        cursor: pointer;
+    }
+
+    #tour-panel .predict-btn.chosen {
+        background: #ede9fe;
+        border-color: #6F2DA8;
+        color: #6F2DA8;
+    }
+
+    #tour-panel .reveal {
+        font-size: 13px;
+        background: #f0fdf4;
+        border: 1px solid #bbf7d0;
+        color: #166534;
+        border-radius: 8px;
+        padding: 8px 10px;
+        margin-bottom: 12px;
+        display: none;
+    }
+
+    #tour-panel .reveal.shown { display: block; }
+
+    #tour-panel .nav-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+
+    #tour-panel .nav-btn {
+        width: auto;
+        height: auto;
+        padding: 7px 14px;
+        font-family: 'Segoe UI', sans-serif;
+        font-style: normal;
+        font-weight: 700;
+        font-size: 13px;
+        background: #1e293b;
+        color: #fff;
+        border: none;
+        border-radius: 8px;
+        cursor: pointer;
+    }
+
+    #tour-panel .nav-btn.secondary {
+        background: transparent;
+        color: #64748b;
+        border: 1px solid #cbd5e1;
+    }
+
+    #tour-panel .nav-btn:disabled {
+        opacity: 0.35;
+        cursor: default;
+    }
+
+    #tour-panel .dots {
+        display: flex;
+        gap: 5px;
+    }
+
+    #tour-panel .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #e2e8f0;
+    }
+
+    #tour-panel .dot.active { background: #6F2DA8; }
+
+    #ratio-control {
+        display: none;
+    }
+    #ratio-control.shown { display: flex; }
+
+</style>
+<style>
+.home-link {
+    position: fixed; top: 12px; left: 12px; z-index: 999;
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 12px 6px 10px;
+    font: 700 13px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: #475569; text-decoration: none;
+    background: rgba(255, 255, 255, 0.88);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+    border: 1px solid #cbd5e1; border-radius: 999px;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.home-link:hover { background: #fff; color: #6F2DA8; border-color: #6F2DA8; }
+.home-link:focus-visible { outline: 2px solid #6F2DA8; outline-offset: 2px; }
+.home-link .arr { font-size: 15px; line-height: 1; }
+@media (max-width: 820px) { .home-link { top: 8px; left: 8px; padding: 5px 10px; font-size: 12px; } }
+</style>
+</head>
+<body>
+<a class="home-link" href="../index.html"><span class="arr" aria-hidden="true">←</span> Home</a>
+
+<div id="readout">
+    <div>RUNNING SUM (<span id="termCount">0</span> terms)</div>
+    <div class="sum-val"><span id="sumVal">0</span></div>
+    <div class="sub" id="sumSub">of a target sum S = 1</div>
+</div>
+
+<div id="proof-box">
+    <div class="eq">S&nbsp;=&nbsp;<span class="accent">a</span>&nbsp;+&nbsp;<span class="accent">r</span>·S</div>
+    <div class="eq" style="margin-top:4px;">S&nbsp;=&nbsp;<span class="accent">a</span> / (1&nbsp;&minus;&nbsp;<span class="accent">r</span>)</div>
+    <div class="cond" id="proofCond">a = 1/2, r = 1/2 &nbsp;&rarr;&nbsp; S = 1</div>
+</div>
+
+<div id="tour-panel"></div>
+
+<div id="ui-layer">
+    <button id="btnStep" class="btn-primary" onclick="stepOnce()">Step +1</button>
+    <button id="btnRun" onclick="toggleRun()">Run</button>
+    <button id="btnReset" onclick="resetSeries()">Reset</button>
+    <div class="divider" id="ratioDivider" style="display:none;"></div>
+    <div class="slider-container" id="ratio-control">
+        <div class="slider-label">
+            <span>RATIO r</span>
+            <span id="ratioVal" style="color:#6F2DA8;">0.50</span>
+        </div>
+        <input type="range" id="ratioSlider" min="0.1" max="1.3" step="0.01" value="0.5" oninput="updateRatio(this.value)">
+    </div>
+</div>
+
+<canvas id="simCanvas"></canvas>
+
+<script>
+    const canvas = document.getElementById('simCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const state = {
+        a: 0.5,     // first term / also used as "half of remaining" base
+        r: 0.5,     // common ratio
+        n: 0,       // number of terms added
+        running: false,
+        ratioMode: false // once true, r can differ from 0.5 and slider is live
+    };
+
+    let runInterval = null;
+
+    function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize);
+
+    function currentSum() {
+        // S_n = a * (1 - r^n) / (1 - r), guard r=1
+        if (Math.abs(state.r - 1) < 1e-9) return state.a * state.n;
+        return state.a * (1 - Math.pow(state.r, state.n)) / (1 - state.r);
+    }
+
+    function closedForm() {
+        if (state.r >= 1) return Infinity;
+        return state.a / (1 - state.r);
+    }
+
+    function stepOnce() {
+        // cap growth for divergent case so canvas doesn't blow up forever
+        if (state.r >= 1 && state.n >= 14) { stopRun(); return; }
+        if (state.r < 1 && state.n >= 60) { stopRun(); return; }
+        state.n += 1;
+        updateReadout();
+        draw();
+    }
+
+    function resetSeries() {
+        state.n = 0;
+        stopRun();
+        updateReadout();
+        draw();
+    }
+
+    function toggleRun() {
+        if (state.running) { stopRun(); return; }
+        state.running = true;
+        document.getElementById('btnRun').classList.add('btn-primary', 'active');
+        runInterval = setInterval(() => {
+            stepOnce();
+        }, 500);
+    }
+
+    function stopRun() {
+        state.running = false;
+        document.getElementById('btnRun').classList.remove('btn-primary', 'active');
+        if (runInterval) { clearInterval(runInterval); runInterval = null; }
+    }
+
+    function updateReadout() {
+        const sum = currentSum();
+        document.getElementById('termCount').textContent = state.n;
+        document.getElementById('sumVal').textContent = isFinite(sum) ? sum.toFixed(6).replace(/0+$/,'').replace(/\.$/,'.0') : '∞';
+        const cf = closedForm();
+        const sub = document.getElementById('sumSub');
+        if (state.ratioMode) {
+            sub.textContent = isFinite(cf) ? `of a target sum S = ${cf.toFixed(4)}` : 'diverges — no finite limit';
+        } else {
+            sub.textContent = 'of a target sum S = 1';
+        }
+        const proofCond = document.getElementById('proofCond');
+        if (proofCond) {
+            if (state.r >= 1) {
+                proofCond.textContent = `a = ${state.a.toFixed(2)}, r = ${state.r.toFixed(2)} → diverges (|r| ≥ 1)`;
+            } else {
+                proofCond.textContent = `a = ${state.a.toFixed(2)}, r = ${state.r.toFixed(2)} → S = ${cf.toFixed(4)}`;
+            }
+        }
+    }
+
+    function updateRatio(val) {
+        state.r = parseFloat(val);
+        document.getElementById('ratioVal').textContent = state.r.toFixed(2);
+        state.n = 0; // restart the visual for the new ratio
+        stopRun();
+        updateReadout();
+        draw();
+    }
+
+    // ── Drawing: spiral rectangle subdivision ──────────────────────────
+    // Square subdivided: each step shades a fraction r of the currently
+    // remaining region, alternating which edge it's carved from (spiral).
+    const palette = ['#6F2DA8', '#00A3E0', '#00A86B', '#FF7F00', '#e11d48', '#0ea5e9', '#a855f7', '#f59e0b'];
+
+    function draw() {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        const size = Math.min(canvas.width, canvas.height) * 0.6;
+        const ox = canvas.width / 2 - size / 2;
+        const oy = canvas.height / 2 - size / 2;
+
+        // outer square outline
+        ctx.save();
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(ox, oy, size, size);
+        ctx.restore();
+
+        // remaining rectangle in normalized [0,1]x[0,1] coords, mapped to square
+        let rx = 0, ry = 0, rw = 1, rh = 1;
+        const r = state.r;
+        const clampedR = Math.min(Math.max(r, 0.001), 0.999); // for geometry only, purely visual
+        // if diverging (r>=1) we still draw up to n capped steps using a "shrinking toward 0.999" visual analogy
+        const geomR = r >= 1 ? 0.85 : r; // keep visual sane; numeric readout uses true r
+
+        const dirs = ['right', 'top', 'left', 'bottom'];
+
+        for (let i = 0; i < state.n; i++) {
+            const dir = dirs[i % 4];
+            const frac = geomR; // fraction of the current remaining rect that gets shaded
+            let pieceX, pieceY, pieceW, pieceH;
+
+            if (dir === 'right') {
+                pieceW = rw * frac; pieceH = rh; pieceX = rx + rw - pieceW; pieceY = ry;
+                rw -= pieceW;
+            } else if (dir === 'top') {
+                pieceH = rh * frac; pieceW = rw; pieceX = rx; pieceY = ry;
+                ry += pieceH; rh -= pieceH;
+            } else if (dir === 'left') {
+                pieceW = rw * frac; pieceH = rh; pieceX = rx; pieceY = ry;
+                rx += pieceW; rw -= pieceW;
+            } else { // bottom
+                pieceH = rh * frac; pieceW = rw; pieceX = rx; pieceY = ry + rh - pieceH;
+                rh -= pieceH;
+            }
+
+            const px = ox + pieceX * size;
+            const py = oy + pieceY * size;
+            const pw = pieceW * size;
+            const ph = pieceH * size;
+
+            const color = palette[i % palette.length];
+            ctx.fillStyle = color;
+            ctx.globalAlpha = 0.85;
+            ctx.fillRect(px, py, pw, ph);
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(px, py, pw, ph);
+
+            // label the first several pieces with their fractional value
+            if (i < 8 && pw > 18 && ph > 14) {
+                ctx.save();
+                ctx.fillStyle = '#ffffff';
+                ctx.font = "bold 12px 'Segoe UI', sans-serif";
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                const termVal = state.a * Math.pow(state.r, i);
+                let label;
+                if (termVal >= 0.01) {
+                    label = termVal.toFixed(termVal < 0.1 ? 3 : 2);
+                } else {
+                    label = termVal.toExponential(1);
+                }
+                if (pw > 30 && ph > 20) {
+                    ctx.fillText(label, px + pw / 2, py + ph / 2);
+                }
+                ctx.restore();
+            }
+        }
+
+        // outline the remaining region (unfilled) if it's still visible on screen
+        if (rw > 0.0005 && rh > 0.0005 && r < 1) {
+            ctx.save();
+            ctx.strokeStyle = '#94a3b8';
+            ctx.setLineDash([4, 4]);
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(ox + rx * size, oy + ry * size, rw * size, rh * size);
+            ctx.restore();
+        }
+
+        // if diverging, show an escaping arrow / label instead of a bounded square
+        if (r >= 1 && state.n > 0) {
+            ctx.save();
+            ctx.fillStyle = '#e11d48';
+            ctx.font = "bold 15px 'Segoe UI', sans-serif";
+            ctx.textAlign = 'center';
+            ctx.fillText('sum grows without bound →', ox + size / 2, oy - 20);
+            ctx.restore();
+        }
+
+        // caption under square
+        ctx.save();
+        ctx.fillStyle = '#64748b';
+        ctx.font = "13px 'Segoe UI', sans-serif";
+        ctx.textAlign = 'center';
+        const capText = state.ratioMode
+            ? `each shaded piece is r × (what's left) — currently r = ${state.r.toFixed(2)}`
+            : `each shaded piece is half of what's left`;
+        ctx.fillText(capText, ox + size / 2, oy + size + 30);
+        ctx.restore();
+    }
+
+    // ── Guided tour ─────────────────────────────────────────────────────
+    const tourPanel = document.getElementById('tour-panel');
+    let tourStep = 0;
+
+    const tourSteps = [
+        {
+            label: 'Step 1 of 5',
+            title: 'A square, cut forever',
+            body: 'Here is a square representing the number 1. Imagine cutting off half of it, then half of what remains, then half of that — forever. If I keep doing this without stopping, does the shaded area ever actually fill the square?',
+            setup: () => { state.a = 0.5; state.r = 0.5; state.n = 0; state.ratioMode = false; stopRun(); updateReadout(); draw(); hideProof(); }
+        },
+        {
+            label: 'Step 2 of 5',
+            title: 'Make a prediction',
+            body: 'Before stepping through it: does the running sum 1/2 + 1/4 + 1/8 + … eventually reach exactly 1, sail past 1, or fall short forever no matter how many terms you add?',
+            predict: ['Reaches 1', 'Exceeds 1', 'Falls short forever'],
+            correct: 'Reaches 1',
+            reveal: 'It reaches exactly 1 — but only "in the limit." Click Step (or Run) below and watch: the gap keeps halving, and it never quite closes on screen, yet the sum is genuinely equal to 1.',
+            setup: () => { state.a = 0.5; state.r = 0.5; state.n = 0; state.ratioMode = false; stopRun(); updateReadout(); draw(); hideProof(); }
+        },
+        {
+            label: 'Step 3 of 5',
+            title: 'Step through it',
+            body: 'Use Step to add one term at a time, or Run to auto-step. Push past 10, then 20 steps — the remaining sliver keeps shrinking but is always still there. That sliver is exactly what "the limit is 1" means.',
+            setup: () => { state.a = 0.5; state.r = 0.5; state.n = 0; state.ratioMode = false; stopRun(); updateReadout(); draw(); hideProof(); }
+        },
+        {
+            label: 'Step 4 of 5',
+            title: 'Why it must be exactly 1',
+            body: 'Call the total sum S. Notice S = 1/2 + (1/2 of S) — the leftover after the first cut is itself a shrunk copy of the whole pattern. Solve that equation and S falls out exactly, no limits needed.',
+            setup: () => { state.a = 0.5; state.r = 0.5; state.n = 12; state.ratioMode = false; stopRun(); updateReadout(); draw(); showProof(); }
+        },
+        {
+            label: 'Step 5 of 5',
+            title: 'Generalize the ratio',
+            body: 'The same picture works for any starting cut size a and any ratio r, as long as |r| < 1: S = a/(1−r). Drag the RATIO slider now — push it to 1.0 and beyond to see convergence break down.',
+            setup: () => { state.a = 0.5; state.r = 0.5; state.n = 0; state.ratioMode = true; stopRun(); updateReadout(); draw(); showProof(); showRatioControl(); }
+        }
+    ];
+
+    function showProof() {
+        document.getElementById('proof-box').classList.add('shown');
+    }
+    function hideProof() {
+        document.getElementById('proof-box').classList.remove('shown');
+    }
+    function showRatioControl() {
+        document.getElementById('ratio-control').classList.add('shown');
+        document.getElementById('ratioDivider').style.display = 'block';
+    }
+
+    function renderTour() {
+        const step = tourSteps[tourStep];
+        let html = `<div class="step-label">${step.label}</div><h2>${step.title}</h2><p>${step.body}</p>`;
+        if (step.predict) {
+            html += '<div class="predict-row">';
+            step.predict.forEach(opt => {
+                html += `<button class="predict-btn" data-opt="${opt}" onclick="tourPredict('${opt}')">${opt}</button>`;
+            });
+            html += '</div>';
+            html += `<div class="reveal" id="tourReveal">${step.reveal || ''}</div>`;
+        }
+        html += `<div class="nav-row">
+            <button class="nav-btn secondary" onclick="tourNav(-1)" ${tourStep === 0 ? 'disabled' : ''}>Back</button>
+            <div class="dots">${tourSteps.map((_, i) => `<div class="dot${i === tourStep ? ' active' : ''}"></div>`).join('')}</div>
+            <button class="nav-btn" onclick="tourNav(1)">${tourStep === tourSteps.length - 1 ? 'Explore freely' : 'Next'}</button>
+        </div>`;
+        tourPanel.innerHTML = html;
+        step.setup();
+    }
+
+    window.tourPredict = function (opt) {
+        document.querySelectorAll('.predict-btn').forEach(b => {
+            b.classList.toggle('chosen', b.dataset.opt === opt);
+        });
+        const reveal = document.getElementById('tourReveal');
+        if (reveal) reveal.classList.add('shown');
+    };
+
+    window.tourNav = function (dir) {
+        if (dir > 0 && tourStep === tourSteps.length - 1) {
+            tourPanel.style.display = 'none';
+            return;
+        }
+        tourStep = Math.max(0, Math.min(tourSteps.length - 1, tourStep + dir));
+        renderTour();
+    };
+
+    resize();
+    renderTour();
+    updateReadout();
+    draw();
+</script>
+</body>
+</html>

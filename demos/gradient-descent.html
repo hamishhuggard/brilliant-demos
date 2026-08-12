@@ -1,0 +1,1763 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gradient descent — a marble on a contour map</title>
+<link rel="icon" type="image/svg+xml" href="img/favicon.svg">
+<link rel="apple-touch-icon" href="img/favicon-180.png">
+<link rel="stylesheet" href="css/sim.css">
+<style>
+    /* The tour chrome lives in css/sim.css, shared with every other demo.
+       Only the things specific to this one are here. */
+
+    canvas.tour-stage { background: #ffffff; }
+
+    /* Pictorial multichoice. Every prediction in this demo except two is about
+       the SHAPE OF A PATH, so the options are miniature contour maps with the
+       path drawn on them. Writing "a tight zigzag between the walls" would hand
+       over the answer in words the learner then has to re-imagine as a picture. */
+    #tour-panel .q-choices.pic-choices {
+        display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px;
+    }
+    #tour-panel .q-choices.pic-choices.four { grid-template-columns: repeat(2, 1fr); }
+    #tour-panel .q-choice.pic { padding: 4px; display: block; text-decoration: none; }
+    #tour-panel .q-choice.pic svg { display: block; width: 100%; height: auto; border-radius: 4px; }
+    #tour-panel .q-choice.pic.ruled-out { text-decoration: none; opacity: 0.35; }
+    #tour-panel .q-choice.pic.correct-pick { background: #f0fdf4; border-color: #86efac; }
+
+    /* The two dials are dragged on the stage — on the marble's own step arrow,
+       and on its trailing tail. These sliders are the keyboard/pointer fallback
+       so nobody can be stranded, and are deliberately quiet: same reasoning as
+       circuits.html's demoted switch button. */
+    #tour-panel .dial-row { display: flex; align-items: center; gap: 9px; }
+    #tour-panel .dial-row .dial-name {
+        font-size: 11.5px; font-weight: 700; text-transform: uppercase;
+        letter-spacing: 0.05em; color: #94a3b8; width: 74px; flex: none;
+    }
+    #tour-panel .dial-row input[type=range] { flex: 1; accent-color: var(--tour-accent); height: 20px; }
+    #tour-panel .dial-row .dial-val {
+        font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums;
+        color: var(--tour-accent); width: 42px; text-align: right; flex: none;
+    }
+    #tour-panel .run-row { display: flex; gap: 6px; }
+    #tour-panel .run-row button { flex: 1; }
+    #tour-panel .formula {
+        font: 700 21px/1.5 Georgia, "Times New Roman", serif;
+        text-align: center; color: var(--tour-ink);
+        background: #f8fafc; border: 1px solid var(--tour-line);
+        border-radius: 10px; padding: 12px 8px; margin: 4px 0 12px;
+    }
+    #tour-panel .formula .sym { color: var(--tour-accent); }
+    #tour-panel .key-list { list-style: none; margin: 0 0 12px; padding: 0; }
+    #tour-panel .key-list li {
+        font-size: 15px; line-height: 1.5; color: var(--tour-body);
+        padding-left: 16px; position: relative; margin-bottom: 8px;
+    }
+    #tour-panel .key-list li::before {
+        content: ""; position: absolute; left: 0; top: 0.62em;
+        width: 5px; height: 5px; border-radius: 50%; background: var(--tour-accent);
+    }
+    /* The last beat's text is longer than the panel. sim.css centres a short
+       step vertically, and a centred flex column clips its own overflow at the
+       TOP, out of scroll reach — `safe` falls back to flex-start once the
+       content is taller than the box. */
+    #tour-panel .panel-scroll { justify-content: safe center; }
+    #tour-panel .closer {
+        font-size: 15.5px; font-style: italic; color: var(--tour-ink);
+        border-left: 3px solid var(--tour-accent); padding-left: 12px; margin: 0 0 12px;
+    }
+</style>
+</head>
+<body>
+<a class="home-link" href="../index.html"><span class="arr" aria-hidden="true">←</span> Home</a>
+
+<div id="tour-panel"></div>
+<canvas id="simCanvas" class="tour-stage" tabindex="0"
+        aria-label="A contour map with a marble on it. The marble can be stepped downhill, and on later steps dragged to a new starting point."></canvas>
+
+<script>
+'use strict';
+
+const canvas = document.getElementById('simCanvas');
+const ctx = canvas.getContext('2d');
+const tourPanel = document.getElementById('tour-panel');
+
+const UI_FONT   = '600 13px "Segoe UI", system-ui, sans-serif';
+const BOLD_FONT = '800 15px "Segoe UI", system-ui, sans-serif';
+const C_MARBLE  = '#f59e0b';
+const C_MARBLE_EDGE = '#b45309';
+const C_PATH    = '#6F2DA8';
+const C_ACROSS  = '#dc2626';   // the direction you do not care about
+const C_ALONG   = '#2563eb';   // the direction you do
+const C_MUTED   = '#94a3b8';
+const C_INK     = '#334155';
+const C_LEFT    = '#ea580c';   // shallow basin
+const C_RIGHT   = '#2563eb';   // deep basin
+
+let W, H;
+
+// ── Smoothing helper: canvas-side "CSS transitions" ───────────────────
+function Anim(initial, tau) {
+    return { value: initial, target: initial, tau: tau || 0.30,
+        update(dt) { this.value += (this.target - this.value) * Math.min(1, dt / this.tau); },
+        snap() { this.value = this.target; } };
+}
+const camX  = Anim(0, 0.55);
+const camY  = Anim(0, 0.55);
+const camS  = Anim(100, 0.55);   // pixels per world unit
+const tilt  = Anim(0, 0.9);      // 0 = flat map (beats 1–8), 1 = oblique (beat 9)
+const ALL_ANIMS = [camX, camY, camS, tilt];
+let yaw = 0;                     // free orbit, unlocked only after beat 9's tilt
+
+// ══════════════════════════════════════════════════════════════════════
+//  The three surfaces
+//  Each is an analytic height function with an analytic gradient, so the
+//  marble's step direction is exact and never a numerical artefact.
+// ══════════════════════════════════════════════════════════════════════
+const SURFACES = {
+    bowl: {
+        label: 'the bowl',
+        rect: { x0: -3.2, x1: 3.2, y0: -2.4, y1: 2.4 },
+        f: (x, y) => 0.5 * (x * x + 1.6 * y * y),
+        g: (x, y) => [x, 1.6 * y],
+        lo: 0, hi: 4.6, nb: 13,
+        start: { x: -2.35, y: 1.55 },
+        eta: 0.35, zs: 0.55
+    },
+    gutter: {
+        label: 'the gutter',
+        rect: { x0: -7, x1: 7, y0: -1.4, y1: 1.4 },
+        f: (x, y) => 0.5 * (0.04 * x * x + 5.1 * y * y),
+        g: (x, y) => [0.04 * x, 5.1 * y],
+        lo: 0, hi: 0.95, nb: 12,
+        start: { x: -5, y: 0.40 },
+        eta: 0.35, zs: 1.6
+    },
+    twobasin: {
+        label: 'two basins',
+        rect: { x0: -4, x1: 4, y0: -2.6, y1: 2.6 },
+        f: (x, y) => 0.10 * (x * x + y * y)
+            - 1.5 * Math.exp(-(((x + 1.6) * (x + 1.6)) + (y - 0.15) * (y - 0.15)) / 0.85)
+            - 2.4 * Math.exp(-(((x - 1.5) * (x - 1.5)) + (y + 0.10) * (y + 0.10)) / 1.00),
+        g: (x, y) => {
+            const e1 = Math.exp(-(((x + 1.6) * (x + 1.6)) + (y - 0.15) * (y - 0.15)) / 0.85);
+            const e2 = Math.exp(-(((x - 1.5) * (x - 1.5)) + (y + 0.10) * (y + 0.10)) / 1.00);
+            return [
+                0.2 * x + 1.5 * e1 * 2 * (x + 1.6) / 0.85 + 2.4 * e2 * 2 * (x - 1.5) / 1.00,
+                0.2 * y + 1.5 * e1 * 2 * (y - 0.15) / 0.85 + 2.4 * e2 * 2 * (y + 0.10) / 1.00
+            ];
+        },
+        lo: -2.3, hi: 1.5, nb: 17,
+        start: { x: -3.0, y: 1.9 },
+        eta: 0.25, zs: 0.55
+    }
+};
+
+let surfKey = 'bowl';
+const surf = () => SURFACES[surfKey];
+const fAt = (x, y) => surf().f(x, y);
+const gAt = (x, y) => surf().g(x, y);
+
+// ── Terrain raster ────────────────────────────────────────────────────
+// The contour map is drawn ONCE per surface into an offscreen canvas in world
+// coordinates, then blitted under the current camera. Zooming and panning are
+// therefore free — which is what makes beat 5's escape-the-map zoom-out cheap.
+const rasters = {};
+function bandColour(t) {
+    // low = deep slate blue, high = near-white paper. Darker really is lower.
+    const k = Math.pow(Math.max(0, Math.min(1, t)), 0.85);
+    const r = Math.round(30 + (240 - 30) * k);
+    const g = Math.round(58 + (246 - 58) * k);
+    const b = Math.round(95 + (252 - 95) * k);
+    return [r, g, b];
+}
+function buildRaster(key) {
+    const S = SURFACES[key], R = S.rect;
+    const wWorld = R.x1 - R.x0, hWorld = R.y1 - R.y0;
+    const PW = 700, PH = Math.max(120, Math.round(PW * hWorld / wWorld));
+    const off = document.createElement('canvas');
+    off.width = PW; off.height = PH;
+    const octx = off.getContext('2d');
+    const img = octx.createImageData(PW, PH);
+    const bandIdx = new Int16Array(PW * PH);
+    const dl = (S.hi - S.lo) / S.nb;
+    for (let j = 0; j < PH; j++) {
+        const wy = R.y0 + (j + 0.5) / PH * hWorld;
+        for (let i = 0; i < PW; i++) {
+            const wx = R.x0 + (i + 0.5) / PW * wWorld;
+            const v = S.f(wx, wy);
+            bandIdx[j * PW + i] = Math.max(0, Math.min(S.nb, Math.floor((v - S.lo) / dl)));
+        }
+    }
+    for (let j = 0; j < PH; j++) {
+        for (let i = 0; i < PW; i++) {
+            const k = j * PW + i;
+            const b = bandIdx[k];
+            let col = bandColour(b / S.nb);
+            // a ring line wherever the band index changes: this is the contour
+            const bR = i < PW - 1 ? bandIdx[k + 1] : b;
+            const bD = j < PH - 1 ? bandIdx[k + PW] : b;
+            if (b !== bR || b !== bD) col = [Math.round(col[0] * 0.62), Math.round(col[1] * 0.66), Math.round(col[2] * 0.72)];
+            const p = k * 4;
+            img.data[p] = col[0]; img.data[p + 1] = col[1]; img.data[p + 2] = col[2]; img.data[p + 3] = 255;
+        }
+    }
+    octx.putImageData(img, 0, 0);
+    rasters[key] = off;
+    return off;
+}
+Object.keys(SURFACES).forEach(buildRaster);
+
+// ── Projection ────────────────────────────────────────────────────────
+// One function for both views. At tilt 0 and yaw 0 it reduces exactly to the
+// flat overhead map, so beats 1–8 and beat 9 share a single coordinate system
+// and the tilt is a continuous move rather than a cut to a different scene.
+function stageCX() { return W * 0.5; }
+function stageCY() { return H * 0.47; }
+function proj(x, y, z) {
+    const dx = x - camX.value, dy = y - camY.value;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const rx = dx * c - dy * s, ry = dx * s + dy * c;
+    const a = tilt.value * 0.95;
+    const zz = (z === undefined ? 0 : (z - surf().lo)) * surf().zs;
+    const sy = ry * Math.cos(a) - zz * Math.sin(a);
+    return [stageCX() + rx * camS.value, stageCY() + sy * camS.value];
+}
+const flat = (x, y) => proj(x, y, undefined);
+
+let fitScale = 100;
+function fitCamera(key, pad) {
+    const R = SURFACES[key].rect;
+    const p = pad === undefined ? 0.94 : pad;
+    camX.target = (R.x0 + R.x1) / 2;
+    camY.target = (R.y0 + R.y1) / 2;
+    fitScale = Math.min(W * p / (R.x1 - R.x0), H * p / (R.y1 - R.y0));
+    camS.target = fitScale;
+}
+
+// ══════════════════════════════════════════════════════════════════════
+//  The marble and the rule
+//  v ← γ v − η ∇f ;  p ← p + v.   With γ = 0 that is plain gradient descent.
+// ══════════════════════════════════════════════════════════════════════
+let mx = 0, my = 0, vx = 0, vy = 0;
+let eta = 0.35, gamma = 0;
+let trail = [];                 // current run's path, world coords
+let heights = [];               // height after each step, for the inset
+let stepCount = 0;
+let history = [];               // completed runs: {pts, colour, dashed}
+let sumAcross = 0, sumAlong = 0, absAcross = 0, absAlong = 0;
+let lastStepLens = [];          // {len, slope} for beat 3's inset
+
+function resetMarble(to) {
+    diverged = false;
+    const s = to || surf().start;
+    mx = s.x; my = s.y; vx = 0; vy = 0;
+    trail = [{ x: mx, y: my }];
+    heights = [fAt(mx, my)];
+    stepCount = 0;
+    sumAcross = sumAlong = absAcross = absAlong = 0;
+    lastStepLens = [];
+}
+function doStep() {
+    const g = gAt(mx, my);
+    const slope = Math.hypot(g[0], g[1]);
+    vx = gamma * vx - eta * g[0];
+    vy = gamma * vy - eta * g[1];
+    // a step that has clearly escaped is not worth integrating further
+    if (!isFinite(vx) || !isFinite(vy) || Math.hypot(vx, vy) > 1e4) return false;
+    mx += vx; my += vy;
+    trail.push({ x: mx, y: my });
+    heights.push(fAt(mx, my));
+    lastStepLens.push({ len: Math.hypot(vx, vy), slope });
+    sumAcross += vy; absAcross += Math.abs(vy);
+    sumAlong  += vx; absAlong  += Math.abs(vx);
+    stepCount++;
+    if (trail.length > 4000) trail.shift();
+    return true;
+}
+
+// the runner: a queue of steps consumed at a fixed rate
+let stepsLeft = 0, stepRate = 6, stepAcc = 0, autoZoom = false;
+function run(n, rate, opts) {
+    stepsLeft = n; stepRate = rate || 6; stepAcc = 0;
+    autoZoom = !!(opts && opts.autoZoom);
+}
+function stopRun() { stepsLeft = 0; }
+
+// ── Overlays that individual beats switch on ──────────────────────────
+let showRightAngles = false;   // beat 2
+let showDecomp = false;        // beat 6
+let insetMode = 'none';        // 'none' | 'height' | 'slope'
+let showHeight = false;        // the height readout, earned in beat 1
+let showEtaHandle = false, showGammaHandle = false;
+let dragMarbleEnabled = false; // beat 8
+let surfaceSwitcher = false;   // beat 6
+let showFieldArrow = false;    // the single downhill arrow at the marble
+let diverged = false;          // beat 5: it has left the map for good
+let orbitEnabled = false;      // beat 9, after the scripted tilt
+
+// ══════════════════════════════════════════════════════════════════════
+//  Drawing
+// ══════════════════════════════════════════════════════════════════════
+function drawTerrainFlat() {
+    const R = surf().rect;
+    const a = flat(R.x0, R.y0), b = flat(R.x1, R.y1);
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(rasters[surfKey], a[0], a[1], b[0] - a[0], b[1] - a[1]);
+    ctx.restore();
+}
+
+// The 3D view is the same band colouring on a projected height field.
+// The mesh — corner heights and band colour per cell — is built ONCE per
+// surface; each frame only projects it. Rebuilding it per frame made the one
+// 3D beat the most expensive thing in the demo by an order of magnitude.
+const meshes = {};
+function buildMesh(key) {
+    const S = SURFACES[key], R = S.rect;
+    const NX = 54, NY = 38;
+    const dx = (R.x1 - R.x0) / NX, dy = (R.y1 - R.y0) / NY;
+    const dl = (S.hi - S.lo) / S.nb;
+    const cells = [];
+    for (let j = 0; j < NY; j++) {
+        for (let i = 0; i < NX; i++) {
+            const x = R.x0 + i * dx, y = R.y0 + j * dy;
+            const v = S.f(x + dx / 2, y + dy / 2);
+            const bi = Math.max(0, Math.min(S.nb, Math.floor((v - S.lo) / dl)));
+            const c = bandColour(bi / S.nb);
+            cells.push({
+                cx: x + dx / 2, cy: y + dy / 2,
+                xs: [x, x + dx, x + dx, x],
+                ys: [y, y, y + dy, y + dy],
+                zs: [S.f(x, y), S.f(x + dx, y), S.f(x + dx, y + dy), S.f(x, y + dy)],
+                col: 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')'
+            });
+        }
+    }
+    meshes[key] = cells;
+    return cells;
+}
+let meshOrderYaw = null, meshOrderKey = null, meshOrder = null;
+function drawTerrain3D() {
+    const cells = meshes[surfKey] || buildMesh(surfKey);
+    // painter's order only depends on yaw, so it is re-sorted when the learner
+    // orbits, not on every frame
+    if (meshOrderKey !== surfKey || meshOrderYaw === null || Math.abs(meshOrderYaw - yaw) > 0.02) {
+        const c = Math.cos(yaw), sn = Math.sin(yaw);
+        meshOrder = cells.slice().sort((a, b) =>
+            (a.cx * sn + a.cy * c) - (b.cx * sn + b.cy * c));
+        meshOrderYaw = yaw; meshOrderKey = surfKey;
+    }
+    ctx.save();
+    ctx.lineWidth = 1;
+    for (let k = 0; k < meshOrder.length; k++) {
+        const cell = meshOrder[k];
+        const p0 = proj(cell.xs[0], cell.ys[0], cell.zs[0]);
+        const p1 = proj(cell.xs[1], cell.ys[1], cell.zs[1]);
+        const p2 = proj(cell.xs[2], cell.ys[2], cell.zs[2]);
+        const p3 = proj(cell.xs[3], cell.ys[3], cell.zs[3]);
+        ctx.fillStyle = cell.col;
+        ctx.strokeStyle = cell.col;
+        ctx.beginPath();
+        ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]);
+        ctx.lineTo(p2[0], p2[1]); ctx.lineTo(p3[0], p3[1]);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+    ctx.restore();
+}
+
+function projPt(p) {
+    return tilt.value > 0.02 ? proj(p.x, p.y, fAt(p.x, p.y)) : flat(p.x, p.y);
+}
+
+function drawPath(pts, colour, dashed, width, alpha) {
+    if (pts.length < 2) return;
+    ctx.save();
+    ctx.globalAlpha = alpha === undefined ? 1 : alpha;
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = width || 2.4;
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    if (dashed) ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+        const p = projPt(pts[i]);
+        if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // a dot at every step: the steps ARE the object, and their spacing is
+    // the whole subject of beats 3, 4 and 5
+    if (pts.length < 400) {
+        ctx.fillStyle = colour;
+        for (let i = 0; i < pts.length; i++) {
+            const p = projPt(pts[i]);
+            ctx.beginPath(); ctx.arc(p[0], p[1], 2.4, 0, Math.PI * 2); ctx.fill();
+        }
+    }
+    ctx.restore();
+}
+
+function drawArrow(x0, y0, x1, y1, colour, width, label) {
+    const d = Math.hypot(x1 - x0, y1 - y0);
+    if (d < 4) return;
+    const a = Math.atan2(y1 - y0, x1 - x0), head = Math.min(12, d * 0.42);
+    ctx.save();
+    ctx.strokeStyle = colour; ctx.fillStyle = colour;
+    ctx.lineWidth = width || 3.5; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1 - head * Math.cos(a), y1 - head * Math.sin(a));
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x1 - head * Math.cos(a - 0.42), y1 - head * Math.sin(a - 0.42));
+    ctx.lineTo(x1 - head * Math.cos(a + 0.42), y1 - head * Math.sin(a + 0.42));
+    ctx.closePath(); ctx.fill();
+    if (label) {
+        ctx.font = UI_FONT; ctx.fillStyle = colour; ctx.textAlign = 'left';
+        ctx.fillText(label, x1 + 8, y1 + 4);
+    }
+    ctx.restore();
+}
+
+function drawMarble() {
+    const p = projPt({ x: mx, y: my });
+    ctx.save();
+    if (dragMarbleEnabled && stepsLeft === 0) {
+        ctx.globalAlpha = 0.22 + 0.16 * Math.sin(performance.now() / 320);
+        ctx.fillStyle = C_MARBLE;
+        ctx.beginPath(); ctx.arc(p[0], p[1], 24, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = C_MARBLE;
+    ctx.strokeStyle = C_MARBLE_EDGE;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(p[0], p[1], 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.restore();
+
+    if (showHeight) {
+        const h = fAt(mx, my);
+        ctx.save();
+        ctx.font = BOLD_FONT;
+        // where it started is half the readout: the point of beat 1 is the
+        // CHANGE, and a lone number cannot show a change
+        const from = (heights.length > 1 && isFinite(heights[0]))
+            ? '   (started at ' + heights[0].toFixed(2) + ')' : '';
+        const txt = 'height ' + (isFinite(h) ? h.toFixed(2) : '—') + from;
+        const w = ctx.measureText(txt).width;
+        // below the marble: the step arrow and its dial handle own the space
+        // above it, and the two labels were colliding
+        const by = p[1] + 18;
+        ctx.fillStyle = 'rgba(255,255,255,0.9)';
+        ctx.fillRect(p[0] + 13, by, w + 12, 22);
+        ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1;
+        ctx.strokeRect(p[0] + 13, by, w + 12, 22);
+        ctx.fillStyle = C_INK; ctx.textAlign = 'left';
+        ctx.fillText(txt, p[0] + 19, by + 15);
+        ctx.restore();
+    }
+}
+
+// The step arrow doubles as the step-size dial: its length IS η|∇f|, and you
+// set η by dragging its tip. The affordance lives on the marble, not the panel.
+const HANDLE_MIN_PX = 38;   // a dial you cannot see is not a dial
+function etaTipPx() {
+    const g = gAt(mx, my);
+    const wx = mx - eta * g[0], wy = my - eta * g[1];
+    return flat(wx, wy);
+}
+// Where the grab handle is drawn. At a very small dial the true tip sits on
+// top of the marble, so the handle is pushed out to a minimum radius along the
+// same direction and the shaft past the true tip is drawn dashed. Dragging
+// still sets η from the true distance (see the grab offset in pointerdown), so
+// there is no jump when you take hold of it.
+function etaHandlePx() {
+    const p = flat(mx, my), t = etaTipPx();
+    const d = Math.hypot(t[0] - p[0], t[1] - p[1]);
+    if (d >= HANDLE_MIN_PX || d < 1e-6) return t;
+    return [p[0] + (t[0] - p[0]) / d * HANDLE_MIN_PX, p[1] + (t[1] - p[1]) / d * HANDLE_MIN_PX];
+}
+function drawStepArrow() {
+    if (!showFieldArrow || tilt.value > 0.02) return;
+    const g = gAt(mx, my);
+    if (!isFinite(g[0])) return;
+    const p = flat(mx, my), t = etaTipPx(), hnd = etaHandlePx();
+    drawArrow(p[0], p[1], t[0], t[1], C_PATH, 3.5, null);
+    if (showEtaHandle && stepsLeft === 0) {
+        ctx.save();
+        if (Math.hypot(hnd[0] - t[0], hnd[1] - t[1]) > 1) {
+            ctx.setLineDash([3, 4]); ctx.strokeStyle = C_PATH; ctx.lineWidth = 2;
+            ctx.globalAlpha = 0.5;
+            ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(hnd[0], hnd[1]); ctx.stroke();
+            ctx.setLineDash([]); ctx.globalAlpha = 1;
+        }
+        ctx.fillStyle = '#fff'; ctx.strokeStyle = C_PATH; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(hnd[0], hnd[1], 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.font = UI_FONT; ctx.fillStyle = C_PATH; ctx.textAlign = 'center';
+        ctx.fillText('drag to set the step size', hnd[0], hnd[1] - 16);
+        ctx.restore();
+    }
+}
+
+const GAMMA_MAX_LEN = 1.6;   // world units of tail at γ = 0.95
+function gammaTipPx() {
+    let dx = -vx, dy = -vy;
+    const m = Math.hypot(dx, dy);
+    if (m < 1e-6) { const g = gAt(mx, my); dx = g[0]; dy = g[1]; }
+    const n = Math.hypot(dx, dy) || 1;
+    const L = (gamma / 0.95) * GAMMA_MAX_LEN;
+    return flat(mx + dx / n * L, my + dy / n * L);
+}
+function drawGammaTail() {
+    if (!showGammaHandle || tilt.value > 0.02) return;
+    const p = flat(mx, my), t = gammaTipPx();
+    ctx.save();
+    const grad = ctx.createLinearGradient(p[0], p[1], t[0], t[1]);
+    grad.addColorStop(0, 'rgba(245,158,11,0.85)');
+    grad.addColorStop(1, 'rgba(245,158,11,0)');
+    ctx.strokeStyle = grad; ctx.lineWidth = 9; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(t[0], t[1]); ctx.stroke();
+    if (stepsLeft === 0) {
+        ctx.fillStyle = '#fff'; ctx.strokeStyle = C_MARBLE_EDGE; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(t[0], t[1], 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.font = UI_FONT; ctx.fillStyle = C_MARBLE_EDGE; ctx.textAlign = 'center';
+        ctx.fillText('the tail is the memory', t[0], t[1] + 22);
+    }
+    ctx.restore();
+}
+
+// Beat 2: the claim being tested is that the path meets every ring square-on,
+// so the right-angle is drawn as a right-angle, at each step.
+function drawRightAngles() {
+    if (!showRightAngles || tilt.value > 0.02) return;
+    ctx.save();
+    ctx.strokeStyle = C_PATH; ctx.lineWidth = 1.6; ctx.globalAlpha = 0.85;
+    for (let i = 0; i < trail.length; i++) {
+        const q = trail[i];
+        const g = gAt(q.x, q.y);
+        const m = Math.hypot(g[0], g[1]);
+        if (m < 1e-4) continue;
+        const ux = -g[0] / m, uy = -g[1] / m;      // downhill
+        const tx = -uy, ty = ux;                    // along the ring
+        const p = flat(q.x, q.y);
+        const L = 11;
+        const a = flat(q.x + ux * L / camS.value, q.y + uy * L / camS.value);
+        const b = flat(q.x + tx * L / camS.value, q.y + ty * L / camS.value);
+        const c = [a[0] + b[0] - p[0], a[1] + b[1] - p[1]];
+        ctx.beginPath();
+        ctx.moveTo(a[0], a[1]); ctx.lineTo(c[0], c[1]); ctx.lineTo(b[0], b[1]);
+        ctx.stroke();
+    }
+    ctx.restore();
+}
+
+// Beat 6: each step split into across-the-valley and along-it, with running
+// sums, so the cancellation is a number and not just an impression.
+function drawDecomp() {
+    if (!showDecomp || tilt.value > 0.02) return;
+    const p = flat(mx, my);
+    const pAcross = flat(mx, my + vy);
+    const pAlong = flat(mx + vx, my);
+    drawArrow(p[0], p[1], pAcross[0], pAcross[1], C_ACROSS, 4, null);
+    drawArrow(p[0], p[1], pAlong[0], pAlong[1], C_ALONG, 4, null);
+
+    const bx = 18, by = H - 108;
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,255,255,0.93)';
+    ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1;
+    ctx.fillRect(bx, by, 300, 90); ctx.strokeRect(bx, by, 300, 90);
+    ctx.font = UI_FONT; ctx.textAlign = 'left';
+    ctx.fillStyle = C_ACROSS;
+    ctx.fillText('across the valley', bx + 12, by + 22);
+    ctx.fillText('total distance travelled: ' + absAcross.toFixed(2), bx + 12, by + 39);
+    ctx.fillText('net progress: ' + sumAcross.toFixed(2), bx + 12, by + 55);
+    ctx.fillStyle = C_ALONG;
+    ctx.fillText('along it — net progress: ' + sumAlong.toFixed(2) +
+        '  (of ' + absAlong.toFixed(2) + ' travelled)', bx + 12, by + 78);
+    ctx.restore();
+}
+
+// One inset, two jobs: the height-vs-step trace (permanent from beat 5), and
+// beat 3's step-length-against-steepness comparison.
+function drawInset() {
+    if (insetMode === 'none') return;
+    const w = 236, h = 118, x = W - w - 20, y = H - h - 20;
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,255,255,0.94)';
+    ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1;
+    ctx.fillRect(x, y, w, h); ctx.strokeRect(x, y, w, h);
+    ctx.font = UI_FONT; ctx.textAlign = 'left'; ctx.fillStyle = C_MUTED;
+
+    if (insetMode === 'height') {
+        ctx.fillText('height, step by step', x + 10, y + 17);
+        const n = heights.length;
+        if (n > 1) {
+            let lo = Infinity, hi = -Infinity;
+            for (const v of heights) { if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
+            if (hi - lo < 1e-6) hi = lo + 1;
+            ctx.strokeStyle = C_PATH; ctx.lineWidth = 2;
+            ctx.beginPath();
+            for (let i = 0; i < n; i++) {
+                const px = x + 12 + (w - 26) * (i / Math.max(1, n - 1));
+                const v = isFinite(heights[i]) ? heights[i] : hi;
+                const py = y + h - 16 - (h - 42) * ((v - lo) / (hi - lo));
+                if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+            }
+            ctx.stroke();
+            ctx.fillStyle = C_MUTED; ctx.textAlign = 'right';
+            ctx.fillText(hi.toExponential(1), x + w - 8, y + 32);
+            ctx.textAlign = 'left';
+            ctx.fillText('step →', x + 12, y + h - 4);
+        }
+    } else {
+        ctx.fillText('step length vs steepness', x + 10, y + 17);
+        const n = lastStepLens.length;
+        if (n > 1) {
+            const maxL = Math.max.apply(null, lastStepLens.map(d => d.len)) || 1;
+            const maxS = Math.max.apply(null, lastStepLens.map(d => d.slope)) || 1;
+            const series = [
+                { key: 'len', max: maxL, col: C_PATH },
+                { key: 'slope', max: maxS, col: C_ACROSS }
+            ];
+            series.forEach((s, si) => {
+                ctx.strokeStyle = s.col;
+                ctx.lineWidth = si === 0 ? 3.4 : 1.8;
+                ctx.setLineDash(si === 0 ? [] : [4, 3]);
+                ctx.beginPath();
+                for (let i = 0; i < n; i++) {
+                    const px = x + 12 + (w - 26) * (i / Math.max(1, n - 1));
+                    const py = y + h - 18 - (h - 44) * (lastStepLens[i][s.key] / s.max);
+                    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+                }
+                ctx.stroke();
+            });
+            ctx.setLineDash([]);
+            ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
+            ctx.fillStyle = C_PATH; ctx.fillText('step length', x + 12, y + h - 5);
+            ctx.fillStyle = C_ACROSS; ctx.textAlign = 'right';
+            ctx.fillText('steepness', x + w - 10, y + h - 5);
+        }
+    }
+    ctx.restore();
+}
+
+// Beat 6 earns the surface switcher. It is presented as the terrains
+// themselves — click the map you want — rather than as a dropdown.
+const CHIP_KEYS = ['bowl', 'gutter', 'twobasin'];
+function chipRects() {
+    const out = [];
+    const cw = 108, ch = 54, gap = 10;
+    const total = CHIP_KEYS.length * cw + (CHIP_KEYS.length - 1) * gap;
+    let x = W / 2 - total / 2;
+    CHIP_KEYS.forEach(k => {
+        out.push({ key: k, x, y: H - ch - 16, w: cw, h: ch });
+        x += cw + gap;
+    });
+    return out;
+}
+function drawSwitcher() {
+    if (!surfaceSwitcher || tilt.value > 0.02) return;
+    ctx.save();
+    chipRects().forEach(r => {
+        ctx.globalAlpha = r.key === surfKey ? 1 : 0.72;
+        ctx.drawImage(rasters[r.key], r.x, r.y, r.w, r.h);
+        ctx.strokeStyle = r.key === surfKey ? C_PATH : '#cbd5e1';
+        ctx.lineWidth = r.key === surfKey ? 3 : 1.5;
+        ctx.strokeRect(r.x, r.y, r.w, r.h);
+        ctx.globalAlpha = 1;
+        ctx.font = UI_FONT; ctx.textAlign = 'center';
+        ctx.fillStyle = r.key === surfKey ? C_PATH : C_MUTED;
+        ctx.fillText(SURFACES[r.key].label, r.x + r.w / 2, r.y - 6);
+    });
+    ctx.restore();
+}
+
+function drawHint(text) {
+    if (!text) return;
+    ctx.save();
+    ctx.font = BOLD_FONT; ctx.textAlign = 'center'; ctx.fillStyle = C_MUTED;
+    ctx.fillText(text, W / 2, 30);
+    ctx.restore();
+}
+
+// ── Main loop ─────────────────────────────────────────────────────────
+let lastFrame = performance.now();
+function frame(now) {
+    // clamped at both ends: capped so a backgrounded tab does not resume with
+    // one enormous step, floored at zero so a non-monotonic clock cannot run
+    // the animation backwards
+    const dt = Math.max(0, Math.min(0.05, (now - lastFrame) / 1000));
+    lastFrame = now;
+    ALL_ANIMS.forEach(a => a.update(dt));
+
+    if (stepsLeft > 0) {
+        stepAcc += dt * stepRate;
+        while (stepAcc >= 1 && stepsLeft > 0) {
+            stepAcc -= 1;
+            const ok = doStep();
+            stepsLeft--;
+            if (!ok) { stepsLeft = 0; break; }
+            if (autoZoom) {
+                // beat 5's payoff shot: keep the escaping marble on screen and
+                // let the map itself shrink into the distance. Floored, because
+                // a zoom-out with no floor loses the map entirely within a few
+                // steps and the shot stops meaning anything.
+                const p = flat(mx, my);
+                if (p[0] < 40 || p[0] > W - 40 || p[1] < 40 || p[1] > H - 40) {
+                    const fitX = 0.42 * W / Math.max(0.001, Math.abs(mx - camX.value));
+                    const fitY = 0.40 * H / Math.max(0.001, Math.abs(my - camY.value));
+                    camS.target = Math.max(fitScale * 0.18,
+                        Math.min(camS.target, fitX, fitY));
+                }
+                // and a hard stop: past this the map is a dot and the picture
+                // stops saying anything new
+                if (Math.hypot(mx - camX.value, my - camY.value) > 14) {
+                    diverged = true; stepsLeft = 0; break;
+                }
+            }
+        }
+        if (stepsLeft === 0) { onRunFinished(); }
+    }
+
+    ctx.clearRect(0, 0, W, H);
+    if (tilt.value > 0.02) drawTerrain3D(); else drawTerrainFlat();
+
+    history.forEach(hrec => drawPath(hrec.pts, hrec.colour, hrec.dashed, 2, hrec.dashed ? 0.65 : 0.8));
+    drawPath(trail, C_PATH, false, 2.6, 1);
+    drawRightAngles();
+    drawGammaTail();
+    drawStepArrow();
+    drawDecomp();
+    drawMarble();
+    drawInset();
+    drawSwitcher();
+    drawHint(steps[step] && steps[step].stageHint);
+    if (diverged) {
+        ctx.save();
+        ctx.font = '800 22px "Segoe UI", system-ui, sans-serif';
+        ctx.textAlign = 'center'; ctx.fillStyle = C_ACROSS;
+        ctx.fillText('off the map — height ' + fAt(mx, my).toExponential(1), W / 2, H * 0.22);
+        ctx.font = UI_FONT; ctx.fillStyle = C_MUTED;
+        ctx.fillText('and still climbing', W / 2, H * 0.22 + 22);
+        ctx.restore();
+    }
+
+    requestAnimationFrame(frame);
+}
+
+function onRunFinished() {
+    autoZoom = false;
+    checkGate();
+    renderTourPanel();
+}
+
+// ── Layout ────────────────────────────────────────────────────────────
+function resize() {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    W = Math.max(320, rect.width);
+    H = Math.max(320, rect.height);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    fitCamera(surfKey);
+    camX.snap(); camY.snap(); camS.snap();
+}
+window.addEventListener('resize', resize);
+
+// ── Pointer input: everything grabbable lives on the stage ────────────
+let dragMode = null;
+function stagePoint(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+function worldFromPx(px, py) {
+    return { x: (px - stageCX()) / camS.value + camX.value,
+             y: (py - stageCY()) / camS.value + camY.value };
+}
+function near(p, q, r) { return Math.hypot(p.x - q[0], p.y - q[1]) < r; }
+
+canvas.addEventListener('pointerdown', (e) => {
+    canvas.focus({ preventScroll: true });
+    const p = stagePoint(e);
+
+    if (surfaceSwitcher && tilt.value < 0.02) {
+        const hit = chipRects().find(r => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h);
+        if (hit) { e.preventDefault(); switchSurface(hit.key); return; }
+    }
+    if (orbitEnabled && tilt.value > 0.02) {
+        e.preventDefault(); canvas.setPointerCapture(e.pointerId);
+        dragMode = { kind: 'orbit', x: p.x, yaw0: yaw };
+        return;
+    }
+    if (showEtaHandle && stepsLeft === 0 && near(p, etaHandlePx(), 22)) {
+        e.preventDefault(); canvas.setPointerCapture(e.pointerId);
+        const g0 = gAt(mx, my);
+        const gm0 = Math.hypot(g0[0], g0[1]) || 1e-6;
+        const w0 = worldFromPx(p.x, p.y);
+        dragMode = { kind: 'eta', off: eta * gm0 - Math.hypot(w0.x - mx, w0.y - my) };
+        return;
+    }
+    if (showGammaHandle && stepsLeft === 0 && near(p, gammaTipPx(), 22)) {
+        e.preventDefault(); canvas.setPointerCapture(e.pointerId);
+        dragMode = { kind: 'gamma' }; return;
+    }
+    if (dragMarbleEnabled && stepsLeft === 0 && near(p, flat(mx, my), 30)) {
+        e.preventDefault(); canvas.setPointerCapture(e.pointerId);
+        dragMode = { kind: 'marble' };
+        const w = worldFromPx(p.x, p.y);
+        resetMarble(w);
+        return;
+    }
+});
+canvas.addEventListener('pointermove', (e) => {
+    const p = stagePoint(e);
+    if (dragMode) {
+        const w = worldFromPx(p.x, p.y);
+        if (dragMode.kind === 'eta') {
+            const g = gAt(mx, my);
+            const gm = Math.hypot(g[0], g[1]) || 1e-6;
+            const d = Math.hypot(w.x - mx, w.y - my) + (dragMode.off || 0);
+            setEta(Math.max(0.0005, Math.min(2.0, d / gm)));
+        } else if (dragMode.kind === 'gamma') {
+            const d = Math.hypot(w.x - mx, w.y - my);
+            setGamma(Math.max(0, Math.min(0.95, d / GAMMA_MAX_LEN * 0.95)));
+        } else if (dragMode.kind === 'marble') {
+            const R = surf().rect;
+            resetMarble({ x: Math.max(R.x0, Math.min(R.x1, w.x)),
+                          y: Math.max(R.y0, Math.min(R.y1, w.y)) });
+        } else if (dragMode.kind === 'orbit') {
+            yaw = dragMode.yaw0 + (p.x - dragMode.x) * 0.006;
+        }
+        return;
+    }
+    let cur = 'default';
+    if (orbitEnabled && tilt.value > 0.02) cur = 'grab';
+    else if (surfaceSwitcher && chipRects().some(r => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h)) cur = 'pointer';
+    else if (showEtaHandle && stepsLeft === 0 && near(p, etaHandlePx(), 22)) cur = 'grab';
+    else if (showGammaHandle && stepsLeft === 0 && near(p, gammaTipPx(), 22)) cur = 'grab';
+    else if (dragMarbleEnabled && stepsLeft === 0 && near(p, flat(mx, my), 30)) cur = 'grab';
+    canvas.style.cursor = cur;
+});
+function endDrag() {
+    if (!dragMode) return;
+    const kind = dragMode.kind;
+    dragMode = null;
+    if (kind === 'marble') { dropMarble(); }
+    renderTourPanel();
+}
+canvas.addEventListener('pointerup', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+
+window.addEventListener('keydown', (e) => {
+    const tag = (e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'button' || tag === 'select') return;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); navStep(-1); }
+    if (e.key === 'ArrowRight') { e.preventDefault(); navStep(1); }
+});
+
+function setEta(v) { eta = v; renderTourPanel(); }
+function setGamma(v) { gamma = v; renderTourPanel(); }
+window.setEtaFromSlider = function (v) { eta = parseFloat(v); renderTourPanel(); };
+window.setGammaFromSlider = function (v) { gamma = parseFloat(v); renderTourPanel(); };
+
+function switchSurface(key) {
+    if (key === surfKey) return;
+    surfKey = key;
+    history = [];
+    resetMarble();
+    fitCamera(key);
+    renderTourPanel();
+}
+
+// ══════════════════════════════════════════════════════════════════════
+//  Beat 8 — the learner's own drops paint the basins of attraction
+// ══════════════════════════════════════════════════════════════════════
+let drops = [];      // {start:{x,y}, basin:'left'|'right'}
+let dropRunning = false;
+function dropMarble() {
+    if (!dragMarbleEnabled) return;
+    const start = { x: mx, y: my };
+    dropRunning = true;
+    // settle it deterministically, then record which basin it chose
+    run(90, 40);
+    pendingDrop = start;
+}
+let pendingDrop = null;
+function finishDrop() {
+    if (!pendingDrop) return;
+    const basin = mx < 0 ? 'left' : 'right';
+    history.push({ pts: trail.slice(), colour: basin === 'left' ? C_LEFT : C_RIGHT, dashed: false });
+    drops.push({ start: pendingDrop, basin });
+    pendingDrop = null;
+    dropRunning = false;
+}
+
+// re-run every drop the learner made, this time with the memory turned up
+window.rerunWithMomentum = function () {
+    const saved = gamma;
+    gamma = 0.9;
+    const rescued = [];
+    drops.forEach(d => {
+        resetMarble(d.start);
+        vx = vy = 0;
+        for (let i = 0; i < 140; i++) doStep();
+        const basin = mx < 0 ? 'left' : 'right';
+        history.push({ pts: trail.slice(), colour: basin === 'left' ? C_LEFT : C_RIGHT, dashed: true });
+        rescued.push({ was: d.basin, now: basin });
+    });
+    gamma = saved;
+    const changed = rescued.filter(r => r.was === 'left' && r.now === 'right').length;
+    momentumVerdict = changed === 0
+        ? 'Momentum cleared the ridge on none of your drops this time. Whether it does depends entirely on where you started and how much speed it had built — it is not a fix.'
+        : changed + ' of your ' + drops.length + ' drops now reach the deep basin — and the rest still do not. Momentum helps from some starting points and not others.';
+    resetMarble();
+    renderTourPanel();
+};
+let momentumVerdict = null;
+
+// ══════════════════════════════════════════════════════════════════════
+//  Pictorial multichoice art
+//  Every option that is about a shape or a direction is drawn. The frame,
+//  the ring colours and the marble match the stage, so an option reads as a
+//  miniature of the thing on screen rather than as an icon.
+// ══════════════════════════════════════════════════════════════════════
+const PW = 120, PH = 76, PCX = 60, PCY = 38;
+
+function svgFrame(inner, bg) {
+    return '<svg viewBox="0 0 ' + PW + ' ' + PH + '" role="img" focusable="false" fill="none" ' +
+        'stroke-linecap="round" stroke-linejoin="round">' +
+        '<rect x="0" y="0" width="' + PW + '" height="' + PH + '" fill="' + (bg || '#f4f8fd') + '"/>' +
+        inner + '</svg>';
+}
+// concentric rings, darkest in the middle — the same convention as the stage
+function picRings(A, B, n, cx, cy) {
+    cx = cx === undefined ? PCX : cx; cy = cy === undefined ? PCY : cy;
+    let s = '';
+    for (let i = n; i >= 1; i--) {
+        const k = i / n;
+        const c = bandColour(k * 0.95);
+        s += '<ellipse cx="' + cx + '" cy="' + cy + '" rx="' + (A * k).toFixed(1) +
+            '" ry="' + (B * k).toFixed(1) + '" fill="rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')" ' +
+            'stroke="rgba(71,85,105,0.55)" stroke-width="0.8"/>';
+    }
+    return s;
+}
+function picMarble(x, y, r) {
+    return '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (r || 4.4) +
+        '" fill="' + C_MARBLE + '" stroke="' + C_MARBLE_EDGE + '" stroke-width="1.4"/>';
+}
+function picArrowTo(x0, y0, dx, dy, len, colour) {
+    const m = Math.hypot(dx, dy) || 1;
+    const ux = dx / m, uy = dy / m;
+    const x1 = x0 + ux * len, y1 = y0 + uy * len;
+    const h = 5.5;
+    const a = Math.atan2(uy, ux);
+    return '<line x1="' + x0.toFixed(1) + '" y1="' + y0.toFixed(1) + '" x2="' + (x1 - ux * h).toFixed(1) +
+        '" y2="' + (y1 - uy * h).toFixed(1) + '" stroke="' + colour + '" stroke-width="2.6"/>' +
+        '<path d="M' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
+        ' L' + (x1 - h * Math.cos(a - 0.45)).toFixed(1) + ' ' + (y1 - h * Math.sin(a - 0.45)).toFixed(1) +
+        ' L' + (x1 - h * Math.cos(a + 0.45)).toFixed(1) + ' ' + (y1 - h * Math.sin(a + 0.45)).toFixed(1) +
+        ' Z" fill="' + colour + '"/>';
+}
+function picPoly(pts, colour, dashed, width) {
+    let d = '';
+    pts.forEach((p, i) => { d += (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1) + ' '; });
+    return '<path d="' + d.trim() + '" stroke="' + (colour || C_PATH) + '" stroke-width="' + (width || 2) +
+        '" fill="none"' + (dashed ? ' stroke-dasharray="3 2.6"' : '') + '/>';
+}
+function picDots(pts, colour, r) {
+    return pts.map(p => '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) +
+        '" r="' + (r || 1.7) + '" fill="' + (colour || C_PATH) + '"/>').join('');
+}
+
+// ── Beat 1: the four arrows ───────────────────────────────────────────
+// The marble sits off-axis on a genuinely elliptical ring, so "perpendicular
+// to the ring" and "straight at the centre" are visibly different arrows —
+// which is the entire distinction the beat exists to make.
+const B1_A = 44, B1_B = 24, B1_K = 0.66, B1_TH = 0.72;
+const B1_X = PCX + B1_A * B1_K * Math.cos(B1_TH);
+const B1_Y = PCY - B1_B * B1_K * Math.sin(B1_TH);
+function b1(kind) {
+    const rings = picRings(B1_A, B1_B, 6);
+    const ex = B1_X - PCX, ey = B1_Y - PCY;
+    const A = B1_A * B1_K, B = B1_B * B1_K;
+    // outward normal of x²/A² + y²/B² = 1
+    let nx = ex / (A * A), ny = ey / (B * B);
+    const nm = Math.hypot(nx, ny); nx /= nm; ny /= nm;
+    const tx = -ny, ty = nx;
+    let dx, dy;
+    if (kind === 'tangent') { dx = tx; dy = ty; }
+    else if (kind === 'centre') { dx = -ex; dy = -ey; }
+    else if (kind === 'down') { dx = -nx; dy = -ny; }
+    else { dx = nx; dy = ny; }
+    return svgFrame(rings + picArrowTo(B1_X, B1_Y, dx, dy, 26, C_PATH) + picMarble(B1_X, B1_Y));
+}
+
+// ── Beat 2: ten steps, three candidate paths ──────────────────────────
+function b2(kind) {
+    const rings = picRings(46, 26, 6);
+    const pts = [];
+    if (kind === 'spiral') {
+        for (let i = 0; i <= 34; i++) {
+            const t = i / 34;
+            const r = 1 - t * 0.97, a = 0.72 + t * 4.4;
+            pts.push([PCX + 46 * r * Math.cos(a) * 0.66, PCY - 26 * r * Math.sin(a) * 0.66]);
+        }
+    } else if (kind === 'perp') {
+        // the real thing: run gradient descent on the pictured ellipse
+        let x = B1_X - PCX, y = B1_Y - PCY;
+        pts.push([PCX + x, PCY + y]);
+        for (let i = 0; i < 14; i++) {
+            const gx = x / (46 * 46), gy = y / (26 * 26);
+            const m = Math.hypot(gx, gy) || 1;
+            const stepLen = Math.min(9, 0.55 * Math.hypot(x, y));
+            x -= gx / m * stepLen; y -= gy / m * stepLen;
+            pts.push([PCX + x, PCY + y]);
+            if (Math.hypot(x, y) < 1.5) break;
+        }
+    } else {
+        for (let i = 0; i <= 10; i++) {
+            const t = i / 10;
+            pts.push([B1_X + (PCX - B1_X) * t, B1_Y + (PCY - B1_Y) * t]);
+        }
+    }
+    return svgFrame(rings + picPoly(pts, C_PATH, false, 2) + picDots(pts) + picMarble(pts[0][0], pts[0][1]));
+}
+
+// ── Beats 4 & 5: what 200 steps / a big dial look like ────────────────
+function b45(kind) {
+    const rings = picRings(46, 26, 6);
+    const x0 = B1_X, y0 = B1_Y;
+    const pts = [];
+    if (kind === 'crawl') {
+        for (let i = 0; i <= 30; i++) {
+            const t = i / 30;
+            pts.push([x0 + (PCX - x0) * t * 0.13, y0 + (PCY - y0) * t * 0.13]);
+        }
+    } else if (kind === 'arrive') {
+        for (let i = 0; i <= 16; i++) {
+            const t = i / 16;
+            pts.push([x0 + (PCX - x0) * t, y0 + (PCY - y0) * t]);
+        }
+    } else if (kind === 'halt') {
+        for (let i = 0; i <= 9; i++) {
+            const t = i / 16;
+            pts.push([x0 + (PCX - x0) * t, y0 + (PCY - y0) * t]);
+        }
+    } else if (kind === 'straight') {
+        for (let i = 0; i <= 6; i++) {
+            const t = i / 6;
+            pts.push([x0 + (PCX - x0) * t, y0 + (PCY - y0) * t]);
+        }
+    } else if (kind === 'damped') {
+        let y = y0 - PCY;
+        let x = x0 - PCX;
+        for (let i = 0; i < 12; i++) {
+            pts.push([PCX + x, PCY + y]);
+            x *= 0.45; y *= -0.62;
+        }
+        pts.push([PCX, PCY]);
+    } else { // 'explode'
+        let y = (y0 - PCY) * 0.5, x = (x0 - PCX) * 0.5;
+        for (let i = 0; i < 7; i++) {
+            pts.push([PCX + x, PCY + y]);
+            x *= 0.7; y *= -1.62;
+        }
+    }
+    return svgFrame(rings + picPoly(pts, C_PATH, false, 2) + picDots(pts) + picMarble(pts[0][0], pts[0][1]));
+}
+
+// ── Beats 6 & 7: the gutter ───────────────────────────────────────────
+function bGut(kind) {
+    const rings = picRings(52, 13, 7);
+    const x0 = 14, y0 = 27;
+    const pts = [];
+    if (kind === 'smooth') {
+        pts.push([x0, y0]);
+        for (let i = 1; i <= 14; i++) {
+            const t = i / 14;
+            const yy = y0 + (PCY - y0) * Math.min(1, t * 3);
+            pts.push([x0 + (PCX - x0) * t, yy]);
+        }
+    } else if (kind === 'zigzag') {
+        let x = x0, y = y0 - PCY;
+        for (let i = 0; i < 26; i++) {
+            pts.push([x, PCY + y]);
+            x += 1.6; y *= -0.86;
+        }
+    } else if (kind === 'along') {
+        for (let i = 0; i <= 12; i++) pts.push([x0 + (PCX - x0) * (i / 12), PCY]);
+    } else if (kind === 'damped') {
+        let x = x0, y = y0 - PCY;
+        for (let i = 0; i < 24; i++) {
+            pts.push([x, PCY + y]);
+            x += 1.0 + i * 0.22; y *= -0.55;
+        }
+    } else { // 'widen'
+        let x = x0, y = (y0 - PCY) * 0.35;
+        for (let i = 0; i < 12; i++) {
+            pts.push([x, PCY + y]);
+            x += 2.6; y *= -1.42;
+        }
+    }
+    return svgFrame(rings + picPoly(pts, C_PATH, false, 2) + picDots(pts, C_PATH, 1.5) + picMarble(pts[0][0], pts[0][1], 4));
+}
+
+// ── Beat 7 follow-up: high memory on the plain bowl ───────────────────
+function bMem(kind) {
+    const rings = picRings(46, 26, 6);
+    const x0 = B1_X, y0 = B1_Y;
+    const pts = [];
+    if (kind === 'better') {
+        for (let i = 0; i <= 8; i++) {
+            const t = i / 8;
+            pts.push([x0 + (PCX - x0) * t, y0 + (PCY - y0) * t]);
+        }
+    } else if (kind === 'sail') {
+        let x = x0 - PCX, y = y0 - PCY, ux = 0, uy = 0;
+        for (let i = 0; i < 40; i++) {
+            pts.push([PCX + x, PCY + y]);
+            ux = 0.88 * ux - 0.12 * x; uy = 0.88 * uy - 0.12 * y;
+            x += ux; y += uy;
+        }
+    } else {
+        for (let i = 0; i <= 5; i++) {
+            const t = i / 12;
+            pts.push([x0 + (PCX - x0) * t, y0 + (PCY - y0) * t]);
+        }
+    }
+    return svgFrame(rings + picPoly(pts, C_PATH, false, 2) + picDots(pts, C_PATH, 1.5) + picMarble(pts[0][0], pts[0][1]));
+}
+
+// ══════════════════════════════════════════════════════════════════════
+//  The beats
+// ══════════════════════════════════════════════════════════════════════
+let step = 0;
+const answered = new Set();
+const ruledOut = new Set();
+let lastFeedback = null;
+
+const steps = [
+    // ── Beat 1 ────────────────────────────────────────────────────────
+    {
+        title: 'Which way is downhill?',
+        body: 'This is a map of a hillside, seen from directly above. The rings are lines of equal height — like a walker\'s map. Darker is lower, so the middle is the bottom of the valley. The marble sits on the side.',
+        stageHint: 'A hillside seen from above. Each ring is one step down in height.',
+        question: {
+            prompt: 'The marble takes exactly one step. Which arrow?',
+            pictorial: true, four: true,
+            choices: [b1('tangent'), b1('centre'), b1('down'), b1('out')],
+            alt: [
+                'An arrow running along a contour ring, staying at the same height',
+                'An arrow pointing straight at the centre of the innermost ring',
+                'An arrow crossing the rings at right angles, toward where they crowd together',
+                'An arrow crossing the rings at right angles, pointing outward toward the sparser rings'
+            ],
+            correct: 2,
+            why: [
+                '<b>Level is not down.</b> That arrow never changes height at all — you walk right around the hill and end up where you started. Going <i>around</i> the bowl is not going <i>down</i> it. Watch the height readout: it does not move.',
+                '<b>That is the answer if you are allowed to look at the whole map.</b> The marble cannot. All it can feel is the tilt of the ground directly under it, which is local information. On a round bowl the two nearly agree — later they will not, and that gap is the whole story.',
+                '<b>Right:</b> straight across the rings, toward the side where they crowd together. That is the steepest way down <i>from here</i>.',
+                '<b>Right line, wrong end.</b> That is steepest <i>ascent</i> — you are climbing, and the height readout goes up. Everything about gradient descent is that minus sign.'
+            ]
+        },
+        adjudicate(i) {
+            // the marble actually takes the step the learner chose, and the
+            // height readout settles it
+            showHeight = true;
+            resetMarble();
+            const g = gAt(mx, my);
+            const m = Math.hypot(g[0], g[1]) || 1;
+            let dx, dy;
+            const nx = g[0] / m, ny = g[1] / m;
+            if (i === 0) { dx = -ny; dy = nx; }
+            else if (i === 1) { const d = Math.hypot(mx, my) || 1; dx = -mx / d; dy = -my / d; }
+            else if (i === 2) { dx = -nx; dy = -ny; }
+            else { dx = nx; dy = ny; }
+            const L = 0.85;
+            const h0 = fAt(mx, my);
+            mx += dx * L; my += dy * L;
+            if (i === 0) {
+                // "along the ring" has to mean ALONG THE RING: a straight chord
+                // leaves the contour and the height would creep up, quietly
+                // contradicting the feedback. Project back onto the level set.
+                for (let k = 0; k < 6; k++) {
+                    const gg = gAt(mx, my);
+                    const m2 = gg[0] * gg[0] + gg[1] * gg[1];
+                    if (m2 < 1e-9) break;
+                    const c = (fAt(mx, my) - h0) / m2;
+                    mx -= c * gg[0]; my -= c * gg[1];
+                }
+            }
+            trail.push({ x: mx, y: my });
+            heights.push(fAt(mx, my));
+        },
+        reveal: 'Only one of those arrows is available to something that can feel nothing but the slope under its own feet — and that arrow is the one crossing the rings square-on. Everything from here follows from that single restriction.',
+        onEnter() {
+            surfKey = 'bowl'; fitCamera('bowl'); resetMarble();
+            showHeight = answered.has('q:0'); showFieldArrow = false;
+            showRightAngles = showDecomp = false; insetMode = 'none';
+            showEtaHandle = showGammaHandle = dragMarbleEnabled = surfaceSwitcher = false;
+            eta = 0.35; gamma = 0; tilt.target = 0;
+        }
+    },
+
+    // ── Beat 2 ────────────────────────────────────────────────────────
+    {
+        title: 'Perpendicular is not a coincidence.',
+        body: 'Now let it keep going: every step, feel the slope, step the steepest way down. Ten steps.',
+        stageHint: 'Ten steps, always steepest-down.',
+        question: {
+            prompt: 'Which picture is the path it traces on the map?',
+            pictorial: true,
+            choices: [b2('spiral'), b2('perp'), b2('straight')],
+            alt: [
+                'A path that spirals inward, curving around the rings',
+                'A path that crosses every ring at a right angle, bending as the rings change shape, ending at the centre',
+                'A straight line from the start to the centre, ignoring the shape of the rings'
+            ],
+            correct: 1,
+            why: [
+                '<b>That is a real marble on real ground.</b> A rolling ball carries sideways speed and banks around the bowl. This one has no memory of its last step — every step starts from rest — so it never spirals. (Give it that memory and you get beat 7.)',
+                '<b>Right, and it is forced.</b> The direction of <i>no</i> height change is along the ring, so the direction of <i>fastest</i> change has to be at right angles to it. Steepest descent is perpendicular to the contours — always, on every surface.',
+                '<b>Bowl symmetry mistaken for a rule.</b> On a perfectly round bowl that would be true, and it is exactly why we are about to stop using a round bowl. Straight-to-the-centre is a property of <i>this</i> surface, not of the method.'
+            ]
+        },
+        adjudicate() {
+            resetMarble();
+            showRightAngles = true;
+            run(10, 3.2);
+        },
+        requiresAction: () => stepCount >= 10 || answered.has('r:1'),
+        actionHint: 'Watch the ten steps land',
+        reveal: 'Every one of those little squares is a right angle between the path and the ring it is crossing. Notice something else, though: the steps are getting shorter.',
+        onEnter() {
+            surfKey = 'bowl'; fitCamera('bowl'); resetMarble();
+            showHeight = true; showFieldArrow = true; showDecomp = false;
+            showRightAngles = answered.has('q:1');
+            insetMode = 'none'; showEtaHandle = showGammaHandle = false;
+            dragMarbleEnabled = surfaceSwitcher = false;
+            eta = 0.35; gamma = 0; tilt.target = 0;
+        }
+    },
+
+    // ── Beat 3 ────────────────────────────────────────────────────────
+    {
+        title: 'Why the steps shrink.',
+        body: 'Nobody told the marble to slow down, and every step uses exactly the same rule as the one before. Yet the steps get shorter near the bottom.',
+        stageHint: 'Same rule every step — so why do they shrink?',
+        question: {
+            prompt: 'Why?',
+            choices: [
+                'It is running out of energy.',
+                'The step length is proportional to the steepness, and the ground flattens out near the bottom.',
+                'It is programmed to slow down as it approaches the minimum.'
+            ],
+            correct: 1,
+            why: [
+                '<b>Physics intuition smuggled in.</b> There is no energy here and no friction — this is not a rolling object, it is a rule applied over and over. Nothing is being used up.',
+                '<b>Right.</b> The slope is doing two jobs at once: it sets the <i>direction</i> and it sets the <i>size</i>. Flat ground, tiny step.',
+                '<b>Believing the algorithm knows where the answer is.</b> It does not know where the minimum is, or even that it is near one. The slowdown falls out of the slope alone — which is why it also stalls dead on a flat shelf that is nowhere near a minimum.'
+            ]
+        },
+        adjudicate() {
+            resetMarble();
+            insetMode = 'slope';
+            run(16, 4);
+        },
+        requiresAction: () => stepCount >= 16 || answered.has('r:2'),
+        actionHint: 'Watch the two curves in the corner',
+        reveal: 'The two curves in the corner are the step length and the steepness of the ground, step by step. They are not similar — they are the same curve. The step length <i>is</i> the steepness, times one fixed number.',
+        onEnter() {
+            surfKey = 'bowl'; fitCamera('bowl'); resetMarble();
+            showHeight = true; showFieldArrow = true; showRightAngles = false;
+            showDecomp = false; insetMode = answered.has('q:2') ? 'slope' : 'none';
+            showEtaHandle = showGammaHandle = false;
+            dragMarbleEnabled = surfaceSwitcher = false;
+            eta = 0.35; gamma = 0; tilt.target = 0;
+        }
+    },
+
+    // ── Beat 4 ────────────────────────────────────────────────────────
+    {
+        title: 'Too small.',
+        body: 'That "one fixed number" is the only knob in the whole method: <b>how far you move per unit of slope</b>. It is the length of the purple arrow, and you set it by dragging the arrow\'s tip. It has been turned right down for you.',
+        stageHint: 'The dial is turned right down.',
+        question: {
+            prompt: 'With the dial this low, after 200 steps the marble will have…',
+            pictorial: true,
+            choices: [b45('crawl'), b45('arrive'), b45('halt')],
+            alt: [
+                'A dense trail of dots barely leaving the start, still far up the side',
+                'A trail reaching the bottom of the bowl',
+                'A trail that heads for the bottom and stops dead halfway there'
+            ],
+            correct: 0,
+            why: [
+                '<b>Right.</b> Small steps do not fail — they cost. It <i>is</i> converging. You just cannot afford to wait for it.',
+                '<b>Correctness confused with cost.</b> It will get there eventually, and that is the trap: every single step is in the right direction, so nothing ever looks wrong. It is only wrong in the budget.',
+                '<b>Belief in a stopping rule.</b> Nothing stops it early. There is no "close enough" test anywhere in the rule — it keeps taking ever-tinier steps forever.'
+            ]
+        },
+        adjudicate() {
+            resetMarble();
+            eta = 0.0005;
+            insetMode = 'height';
+            run(200, 60);
+        },
+        requiresAction: () => stepCount >= 200 || answered.has('r:3'),
+        actionHint: 'Run all 200 steps',
+        reveal: '200 steps, and it is still most of the way up the side. Nothing has gone wrong — the direction was right 200 times in a row. Now drag the arrow tip and turn the dial up.',
+        onEnter() {
+            surfKey = 'bowl'; fitCamera('bowl');
+            if (!answered.has('q:3')) { resetMarble(); eta = 0.0005; }
+            showHeight = true; showFieldArrow = true; showRightAngles = false;
+            showDecomp = false; insetMode = answered.has('q:3') ? 'height' : 'none';
+            showEtaHandle = true; showGammaHandle = false;
+            dragMarbleEnabled = surfaceSwitcher = false;
+            gamma = 0; tilt.target = 0;
+        }
+    },
+
+    // ── Beat 5 ────────────────────────────────────────────────────────
+    {
+        title: 'Too large.',
+        body: 'Turn the dial up to a moderate value and run it. Then turn it up further still.',
+        stageHint: 'A bigger dial. Watch the height readout, not just the path.',
+        question: {
+            prompt: 'First, a moderate dial — big enough that a step jumps clean over the bottom. Which picture?',
+            pictorial: true,
+            choices: [b45('straight'), b45('damped'), b45('explode')],
+            alt: [
+                'A short straight trail into the centre',
+                'A trail that overshoots the bottom, lands on the far wall and comes back, with each swing smaller, settling in',
+                'A trail that overshoots and lands higher than it started, then higher again, off the edge of the map'
+            ],
+            correct: 1,
+            why: [
+                '<b>Bigger steps are strictly better?</b> For a while they are, which is exactly what makes this dangerous. Push past the point where one step jumps clean over the bottom and the picture changes character entirely.',
+                '<b>Right — bouncing, but shrinking.</b> Each swing lands somewhere <i>less</i> steep than it left, so the next step is smaller. Hold onto that sentence; the next question turns it around.',
+                '<b>Not yet.</b> At a moderate dial the bounces still shrink. What decides whether they shrink or grow is whether a step lands somewhere <i>steeper</i> than it left. Turn it up further and find out.'
+            ]
+        },
+        adjudicate() {
+            resetMarble();
+            eta = 1.05;
+            insetMode = 'height';
+            run(24, 5);
+        },
+        deduce: {
+            prompt: 'Now well up — far past that point. Which picture?',
+            pictorial: true,
+            choices: [b45('straight'), b45('damped'), b45('explode')],
+            alt: [
+                'A short straight trail into the centre',
+                'A trail that overshoots and comes back with each swing smaller, settling in',
+                'A trail that overshoots and lands higher than it started, then higher again, off the edge of the map'
+            ],
+            correct: 2,
+            why: [
+                'Nothing about a bigger dial makes the path straighter. The direction it steps in has not changed at all — only the distance.',
+                '<b>Overshoot always damps out?</b> That is what just happened at the moderate setting, and it is the reason this feels safe. But damping was never guaranteed — it depended on where the step landed.',
+                '<b>Right:</b> it landed on a <i>steeper</i> part of the wall, so the next step was bigger, so it landed steeper still. The method does not diverge because the surface is hard. It diverges because the step outran the curvature.'
+            ]
+        },
+        adjudicate2() {
+            resetMarble();
+            eta = 1.62;
+            insetMode = 'height';
+            run(22, 2.6, { autoZoom: true });
+        },
+        requiresAction: () => stepCount >= 24 || answered.has('r:4'),
+        actionHint: 'Watch the moderate run finish',
+        reveal: 'Bouncing, but each bounce smaller — and the height readout drops overall. Now push the dial well past that.',
+        onEnter() {
+            surfKey = 'bowl'; fitCamera('bowl');
+            if (!answered.has('q:4')) { resetMarble(); eta = 1.05; }
+            showHeight = true; showFieldArrow = true; showRightAngles = false;
+            showDecomp = false; insetMode = 'height';
+            showEtaHandle = true; showGammaHandle = false;
+            dragMarbleEnabled = surfaceSwitcher = false;
+            gamma = 0; tilt.target = 0;
+        }
+    },
+
+    // ── Beat 6 ────────────────────────────────────────────────────────
+    {
+        title: 'The gutter.',
+        body: 'New ground: a long narrow valley. The rings are stretched — packed tightly across the valley, spread far apart along it. Same rule, and the dial is back at the value that worked perfectly well on the bowl.',
+        stageHint: 'A gutter. Contours packed across it, spread along it.',
+        question: {
+            prompt: 'What does the path look like?',
+            pictorial: true,
+            choices: [bGut('smooth'), bGut('zigzag'), bGut('along')],
+            alt: [
+                'A smooth path dropping to the valley floor, then running straight along it to the minimum',
+                'A tight zigzag ricocheting between the two walls, creeping only slowly along the valley',
+                'A path running straight along the valley from the start'
+            ],
+            correct: 1,
+            why: [
+                '<b>Downhill mistaken for "toward the goal".</b> That is what <i>you</i> would do, because you can see the valley. Steepest descent is perpendicular to the contours — and here the contours run <i>along</i> the valley, so the steepest direction points almost straight across it, at the far wall. It barely points where you want to go at all.',
+                '<b>Right — the gutter.</b> Almost all of each step goes into the direction you do not care about, and almost none into the one you do.',
+                '<b>Assuming the method can see structure.</b> The marble has no idea it is in a valley. It feels the tilt where it stands, and where it stands, the tilt points across.'
+            ]
+        },
+        adjudicate() {
+            surfKey = 'gutter'; fitCamera('gutter'); resetMarble();
+            eta = 0.35; gamma = 0;
+            showDecomp = true;
+            insetMode = 'height';
+            run(60, 6);
+        },
+        requiresAction: () => stepCount >= 60 || answered.has('r:5'),
+        actionHint: 'Run it and watch the two totals',
+        reveal: 'Look at the totals. It travelled a long way across the valley and got <b>nowhere</b> — the across-steps alternate in sign and cancel out. It travelled almost no distance along the valley, and every scrap of it counted. That is the whole problem in two numbers.',
+        onEnter() {
+            surfKey = 'gutter'; fitCamera('gutter'); resetMarble();
+            eta = 0.35; gamma = 0;
+            showHeight = true; showFieldArrow = true; showRightAngles = false;
+            showDecomp = answered.has('q:5'); insetMode = 'height';
+            showEtaHandle = true; showGammaHandle = false;
+            dragMarbleEnabled = false;
+            surfaceSwitcher = answered.has('r:5');
+            tilt.target = 0;
+        }
+    },
+
+    // ── Beat 7 ────────────────────────────────────────────────────────
+    {
+        title: 'Momentum, and what it costs.',
+        body: 'The across-steps keep cancelling. The along-steps keep adding up. So give the marble a <b>memory</b>: each step is now the new steepest-down direction <i>plus</i> a fading share of the step before it. The tail behind the marble is that memory — drag its tip to set how long it lasts.',
+        stageHint: 'Each step now remembers the one before it.',
+        question: {
+            prompt: 'What happens in the gutter?',
+            pictorial: true,
+            choices: [bGut('zigzag'), bGut('damped'), bGut('widen')],
+            alt: [
+                'The same tight zigzag, unchanged',
+                'A zigzag that damps out quickly and straightens into a fast run along the valley floor',
+                'A zigzag that gets wider and wider until it leaves the valley'
+            ],
+            correct: 1,
+            why: [
+                '<b>Memory averages to nothing?</b> It would, if the steps were random. They are not: the across-steps alternate in sign and cancel; the along-steps repeat and accumulate. Memory is a filter that kills the first and keeps the second.',
+                '<b>Right.</b> The part of the motion that keeps reversing gets averaged away; the part that keeps pointing the same way builds up.',
+                '<b>Momentum amplifies everything equally?</b> It amplifies what is <i>consistent</i>. Alternating directions are precisely what it damps. Though push the memory near 1 and you can make this picture come true — which is the next question.'
+            ]
+        },
+        adjudicate() {
+            surfKey = 'gutter'; fitCamera('gutter');
+            history = [];
+            // the no-memory run stays on screen, ghosted, to be beaten
+            resetMarble(); gamma = 0; eta = 0.35;
+            for (let i = 0; i < 60; i++) doStep();
+            history.push({ pts: trail.slice(), colour: C_MUTED, dashed: true });
+            resetMarble(); gamma = 0.75; eta = 0.35;
+            showDecomp = true; insetMode = 'height';
+            run(60, 6);
+        },
+        deduce: {
+            prompt: 'Momentum is not free. Turn the memory up high and go back to the plain bowl. What goes wrong?',
+            pictorial: true,
+            choices: [bMem('better'), bMem('sail'), bMem('short')],
+            alt: [
+                'Nothing — a short direct path to the bottom, strictly better',
+                'It sails past the bottom and has to come back, several times, looping in',
+                'It stops short of the bottom'
+            ],
+            correct: 1,
+            why: [
+                '<b>No free lunch.</b> Memory is not a strict improvement; it is a trade. Something has to be worse.',
+                '<b>Right.</b> It carries speed it has no reason to keep. In the gutter that is exactly what saves it; on a simple bowl it is just overshoot. Every fix here trades one failure mode for another.',
+                'Nothing here can stop short — with or without memory, the rule keeps applying as long as there is any slope at all.'
+            ]
+        },
+        adjudicate2() {
+            surfKey = 'bowl'; fitCamera('bowl');
+            history = [];
+            resetMarble(); gamma = 0; eta = 0.35;
+            for (let i = 0; i < 20; i++) doStep();
+            history.push({ pts: trail.slice(), colour: C_MUTED, dashed: true });
+            resetMarble(); gamma = 0.94; eta = 0.35;
+            showDecomp = false; insetMode = 'height';
+            run(70, 12);
+        },
+        requiresAction: () => stepCount >= 60 || answered.has('r:6'),
+        actionHint: 'Run it — the memoryless path stays on screen, ghosted',
+        reveal: 'The grey dashed path is the same run without memory. Same surface, same dial, same starting point — memory alone bought all of that. But it cannot be free.',
+        onEnter() {
+            if (!answered.has('q:6')) {
+                surfKey = 'gutter'; fitCamera('gutter'); resetMarble();
+                gamma = 0.75; eta = 0.35;
+            }
+            showHeight = true; showFieldArrow = true; showRightAngles = false;
+            insetMode = 'height';
+            showEtaHandle = true; showGammaHandle = true;
+            dragMarbleEnabled = false; surfaceSwitcher = true;
+            tilt.target = 0;
+        }
+    },
+
+    // ── Beat 8 ────────────────────────────────────────────────────────
+    {
+        title: 'The trap.',
+        body: 'A third map: two basins, one shallow and one deep, separated by a low ridge. Drag the marble anywhere you like and let go — it will run from wherever you dropped it.',
+        stageHint: 'Drag the marble anywhere and drop it.',
+        question: {
+            prompt: 'Before you drop it — where does it end up?',
+            choices: [
+                'The deep basin, wherever I drop it — that is the lowest point on the map.',
+                'Whichever basin I drop it into.',
+                'It stops on the ridge.'
+            ],
+            correct: 1,
+            why: [
+                '<b>Descent finds "the" minimum?</b> It finds <i>a</i> minimum — the one at the bottom of the slope you happen to be standing on. It never sees the deeper one, because getting there means going <i>up</i> first, and the rule has no clause for going up.',
+                '<b>Right</b> — and the honest way to say it is: where you start decides where you finish.',
+                '<b>Ridges are not sticky.</b> Balance exactly on the crest and it would stall, true — but the crest has zero area. One step to either side and it commits.'
+            ]
+        },
+        adjudicate() {
+            surfKey = 'twobasin'; fitCamera('twobasin');
+            history = []; drops = []; momentumVerdict = null;
+            eta = 0.25; gamma = 0;
+            dragMarbleEnabled = true;
+            resetMarble();
+        },
+        requiresAction: () => drops.length >= 4,
+        actionHint: 'Drop it at least four times, in different places',
+        reveal: 'Your own drops have painted the map into two territories: orange runs end in the shallow basin, blue runs in the deep one. Nothing drew that boundary — you found it. Everything on the wrong side of it is a starting point from which the method simply never learns that a better bottom exists. This is a genuine unsolved problem in general, not a gap in this demo.',
+        onEnter() {
+            surfKey = 'twobasin'; fitCamera('twobasin');
+            eta = 0.25; gamma = 0;
+            showHeight = true; showFieldArrow = false; showRightAngles = false;
+            showDecomp = false; insetMode = 'height';
+            showEtaHandle = false; showGammaHandle = false;
+            dragMarbleEnabled = answered.has('q:7');
+            surfaceSwitcher = false; tilt.target = 0;
+            if (!answered.has('q:7')) resetMarble();
+        }
+    },
+
+    // ── Beat 9 ────────────────────────────────────────────────────────
+    {
+        title: 'Lift the map.',
+        body: 'One last thing. The map has been flat this whole time because that is all the marble ever had. Tilt it and see the terrain your own trails were running on. Drag left and right to look around it.',
+        stageHint: 'Drag to look around.',
+        generalize: true,
+        onEnter() {
+            surfKey = 'twobasin';
+            camX.target = 0; camY.target = -0.5;
+            camS.target = Math.min(W * 0.62 / 8, H * 0.62 / 5.2);
+            tilt.target = 1;
+            showHeight = false; showFieldArrow = false; showRightAngles = false;
+            showDecomp = false; insetMode = 'none';
+            showEtaHandle = showGammaHandle = false;
+            dragMarbleEnabled = false; surfaceSwitcher = false;
+            setTimeout(() => { orbitEnabled = true; }, 2200);
+        }
+    }
+];
+const N_STEPS = steps.length;
+steps.forEach((s, i) => { s.label = 'Beat ' + (i + 1) + ' of ' + N_STEPS; });
+
+// ══════════════════════════════════════════════════════════════════════
+//  Panel
+// ══════════════════════════════════════════════════════════════════════
+function gateState() {
+    const s = steps[step];
+    const predicted = !s.question || answered.has('q:' + step);
+    const acted = !s.requiresAction || s.requiresAction();
+    const revealed = !s.reveal || answered.has('r:' + step);
+    const deduced = !s.deduce || answered.has('d:' + step);
+    return { s, predicted, acted, revealed, deduced,
+        needsQuestion: !predicted,
+        needsAction: predicted && !acted,
+        needsReveal: predicted && acted && !revealed,
+        needsDeduce: predicted && acted && revealed && !deduced };
+}
+
+function renderChoices(q, key) {
+    const settled = answered.has(key);
+    const inner = q.choices.map((c, i) => {
+        let cls = 'q-choice' + (q.pictorial ? ' pic' : '');
+        if (settled && i === q.correct) cls += ' correct-pick';
+        else if (settled) cls += ' ruled-out';
+        else if (ruledOut.has(key + ':' + i)) cls += ' ruled-out';
+        const label = q.alt ? ' aria-label="' + q.alt[i] + '"' : '';
+        return '<button class="' + cls + '" data-qkey="' + key + '" data-qi="' + i + '" ' +
+            (settled ? 'disabled' : '') + label +
+            ' onclick="answerQuestion(\'' + key + '\',' + i + ')">' + c + '</button>';
+    }).join('');
+    const extra = (q.pictorial ? ' pic-choices' : '') + (q.four ? ' four' : '');
+    return '<div class="q-choices' + extra + '">' + inner + '</div>';
+}
+function renderQuestion(q, key) {
+    const fb = lastFeedback && lastFeedback.key === key
+        ? '<div class="q-feedback shown' + (lastFeedback.ok ? ' good' : '') + '">' + lastFeedback.text + '</div>'
+        : '<div class="q-feedback"></div>';
+    return '<div class="question"><p class="q-prompt">' + q.prompt + '</p>' +
+        renderChoices(q, key) + fb + '</div>';
+}
+
+function renderGeneralize() {
+    return '<ul class="key-list">' +
+        '<li>The arrow the marble has been following all along is the <b>gradient</b>. It points the way the surface rises fastest — so we step the other way. That is the minus sign.</li>' +
+        '<li>The dial is the <b>learning rate</b>. It never changed the direction of a single step; it only set how far the slope was trusted per step.</li>' +
+        '<li>The height is the <b>loss</b>, and the two map coordinates are a model\'s <b>parameters</b>. This map has two. A real model has billions — so nobody ever gets to see the picture you have just been looking at. That is why the gutter and the trap are hard to <i>notice</i>, not merely hard to fix.</li>' +
+        '</ul>' +
+        '<div class="formula">θ ← θ − <span class="sym">η</span> ∇<i>J</i>(θ)</div>' +
+        '<p style="font-size:14.5px">θ is where the marble stands. ∇<i>J</i> is the uphill arrow. <span style="color:#6F2DA8;font-weight:700">η</span> is the dial you dragged. The minus sign is beat 1.</p>' +
+        '<p class="closer">Gradient descent only ever knows the slope under its own feet — every strength and every failure of it follows from that.</p>' +
+        '<p style="font-size:14px;color:#94a3b8">Everything after this — Adagrad, RMSProp, Adam — keeps this rule and rescales it per coordinate. They are worth learning next, but not here: on a hand-drawn two-coordinate map there is nothing for them to fix that you could see.</p>';
+}
+
+function unlocked(what) {
+    if (what === 'run') return step >= 1;
+    if (what === 'eta') return step >= 3;
+    if (what === 'reset') return step >= 4;
+    if (what === 'gamma') return step >= 6;
+    return false;
+}
+
+function renderTray() {
+    if (!unlocked('run')) return '';
+    let h = '<div class="control-tray">';
+    if (unlocked('eta')) {
+        h += '<div class="dial-row"><span class="dial-name">step size</span>' +
+            '<input type="range" min="0.0005" max="2" step="0.0005" value="' + eta.toFixed(4) +
+            '" oninput="setEtaFromSlider(this.value)">' +
+            '<span class="dial-val">' + (eta < 0.01 ? eta.toFixed(3) : eta.toFixed(2)) + '</span></div>';
+    }
+    if (unlocked('gamma')) {
+        h += '<div class="dial-row"><span class="dial-name">memory</span>' +
+            '<input type="range" min="0" max="0.95" step="0.01" value="' + gamma.toFixed(2) +
+            '" oninput="setGammaFromSlider(this.value)">' +
+            '<span class="dial-val">' + gamma.toFixed(2) + '</span></div>';
+    }
+    h += '<div class="run-row">' +
+        '<button class="nav-btn control-btn demoted" onclick="uiStep()"' + (stepsLeft ? ' disabled' : '') + '>Step</button>' +
+        '<button class="nav-btn control-btn demoted" onclick="uiRun()"' + (stepsLeft ? ' disabled' : '') + '>Run 40</button>';
+    if (unlocked('reset')) {
+        h += '<button class="nav-btn control-btn demoted" onclick="uiReset()">Reset marble</button>';
+    }
+    h += '</div>';
+    h += '<div class="ctrl-note"><b>' + stepCount + '</b> step' + (stepCount === 1 ? '' : 's') +
+        ' taken · height <b>' + (isFinite(fAt(mx, my)) ? fAt(mx, my).toFixed(2) : '—') + '</b></div>';
+    h += '<p class="kbd-hint">The dials are really the purple arrow tip and the marble\'s tail — drag them on the map. These sliders are the fallback. <kbd>←</kbd> <kbd>→</kbd> move between beats.</p>';
+    h += '</div>';
+    return h;
+}
+
+function primaryLabel(g) {
+    if (g.needsReveal) return 'Reveal';
+    return step === N_STEPS - 1 ? 'Done' : 'Continue';
+}
+
+function renderTourPanel() {
+    const g = gateState(), s = g.s;
+    let html = '<h2>' + s.title + '</h2><p>' + s.body + '</p>';
+    if (s.generalize) {
+        html += renderGeneralize();
+    } else if (g.needsQuestion) {
+        html += renderQuestion(s.question, 'q:' + step);
+    } else {
+        if (s.question) html += renderQuestion(s.question, 'q:' + step);
+        if (g.needsAction && s.actionHint) html += '<p class="pick-hint">' + s.actionHint + '</p>';
+        if (s.reveal) html += '<div class="reveal' + (g.revealed ? ' shown' : '') + '">' + s.reveal + '</div>';
+        if (g.needsDeduce || (s.deduce && g.deduced)) html += renderQuestion(s.deduce, 'd:' + step);
+        // beat 8's follow-up: does momentum rescue it?
+        if (step === 7 && g.revealed) {
+            html += '<button class="nav-btn control-btn demoted" style="width:100%;margin-bottom:10px" ' +
+                'onclick="rerunWithMomentum()">Re-run those same drops with the memory turned up</button>';
+            if (momentumVerdict) html += '<div class="verdict ok">' + momentumVerdict + '</div>';
+        }
+    }
+    const blocked = g.needsQuestion || g.needsAction || g.needsDeduce;
+    if (!blocked) {
+        const atEnd = step === N_STEPS - 1;
+        html += '<button class="nav-btn continue-btn' + (g.needsReveal ? ' reveal-mode' : '') +
+            '" onclick="primaryAction()"' + (atEnd ? ' disabled' : '') + '>' + primaryLabel(g) + '</button>';
+    }
+    const nextBlocked = blocked || g.needsReveal || step === N_STEPS - 1;
+    tourPanel.innerHTML =
+        '<div class="panel-head"><div class="head-row">' +
+            '<button class="foot-btn" onclick="navStep(-1)"' + (step === 0 ? ' disabled' : '') + '>‹ Prev</button>' +
+            '<div class="step-label">' + s.label + '</div>' +
+            '<button class="foot-btn" onclick="navStep(1)"' + (nextBlocked ? ' disabled' : '') + '>Next ›</button>' +
+        '</div><div class="progress"><span style="width:' +
+            ((step + 1) / N_STEPS * 100).toFixed(1) + '%"></span></div></div>' +
+        '<div class="panel-scroll">' + html + '</div>' +
+        renderTray();
+}
+
+window.uiStep = function () { doStep(); checkGate(); renderTourPanel(); };
+window.uiRun = function () { run(40, 12); renderTourPanel(); };
+window.uiReset = function () { resetMarble(); renderTourPanel(); };
+
+window.answerQuestion = function (key, i) {
+    const isDeduce = key[0] === 'd';
+    const s = steps[step];
+    const q = isDeduce ? s.deduce : s.question;
+    const ok = i === q.correct;
+    lastFeedback = { key, ok, text: q.why[i] };
+    if (ok) {
+        answered.add(key);
+        const adj = isDeduce ? s.adjudicate2 : s.adjudicate;
+        if (adj) adj.call(s, i);
+        renderTourPanel();
+        return;
+    }
+    ruledOut.add(key + ':' + i);
+    // Beat 1 is the exception: every arrow is worth taking, because the height
+    // readout is what refutes it. The sim answers, not the panel.
+    if (!isDeduce && s.adjudicateWrong !== false && step === 0) s.adjudicate.call(s, i);
+    renderTourPanel();
+    const btn = document.querySelector('.q-choice[data-qkey="' + key + '"][data-qi="' + i + '"]');
+    if (btn) { btn.classList.add('wrong-pick'); setTimeout(() => btn.classList.remove('wrong-pick'), 350); }
+};
+
+function checkGate() {
+    if (pendingDrop && stepsLeft === 0) finishDrop();
+    const s = steps[step];
+    if (s.requiresAction && s.requiresAction()) renderTourPanel();
+}
+
+window.primaryAction = function () {
+    const g = gateState();
+    if (g.needsReveal) {
+        answered.add('r:' + step);
+        if (step === 5) surfaceSwitcher = true;
+        renderTourPanel();
+        return;
+    }
+    if (step < N_STEPS - 1) enterStep(step + 1);
+};
+
+window.navStep = function (dir) {
+    const g = gateState();
+    if (dir > 0 && (g.needsQuestion || g.needsAction || g.needsReveal || g.needsDeduce)) return;
+    if (dir < 0 && step === 0) return;
+    enterStep(step + dir);
+};
+
+function enterStep(i) {
+    step = Math.max(0, Math.min(N_STEPS - 1, i));
+    lastFeedback = null;
+    stopRun();
+    orbitEnabled = false;
+    if (step !== 8) yaw = 0;
+    steps[step].onEnter();
+    renderTourPanel();
+}
+
+steps[0].onEnter();
+resize();
+renderTourPanel();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
