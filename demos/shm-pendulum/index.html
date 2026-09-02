@@ -3,17 +3,43 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Simple Harmonic Motion — built up from scratch</title>
+<title>The astonishingly useful physics of springs</title>
 <link rel="icon" type="image/svg+xml" href="../img/favicon.svg">
 <link rel="apple-touch-icon" href="../img/favicon-180.png">
 <link rel="stylesheet" href="../css/sim.css">
 <style>
+    /* STIX Two Text — the OFL release of the Times/LaTeX maths letterforms.
+       Vendored in demos/fonts/ (see the LICENSE beside them) so the page stays
+       self-contained: no CDN, no external request. */
+    @font-face {
+        font-family: 'STIX Two Text';
+        font-style: italic; font-weight: 400; font-display: swap;
+        src: url('../fonts/stix-two-text-latin-400-italic.woff2') format('woff2');
+    }
+    @font-face {
+        font-family: 'STIX Two Text';
+        font-style: italic; font-weight: 700; font-display: swap;
+        src: url('../fonts/stix-two-text-latin-700-italic.woff2') format('woff2');
+    }
     /* Everything the tour panel needs lives in css/sim.css, shared with
        circuits.html. Only the two things specific to this demo are here. */
 
     /* the stage is a plain white sheet — no 3D, no grid, nothing competing
        with the one object the current beat is about */
     canvas.tour-stage { background: #fff; }
+
+    /* mathematical symbols in the panel are set like the ones on the stage:
+       italic serif, so `x` the variable never looks like x the letter */
+    #tour-panel .m { font-family: 'STIX Two Text', Georgia, "Times New Roman", serif; font-style: italic; font-weight: 700; }
+    #tour-panel .m sub { font-style: italic; font-size: 0.72em; }
+
+    /* a standalone equation line, set off from the surrounding prose the way
+       a LaTeX display block would be — same math face, just centred on its own row */
+    #tour-panel .eq-block {
+        display: block; text-align: center; margin: 6px 0;
+        font-family: 'STIX Two Text', Georgia, "Times New Roman", serif;
+        font-style: italic; font-weight: 700; font-size: 1.15em;
+    }
 
     /* The stage itself is where you mark an instant (click the mass). This
        button is the keyboard/pointer-accessible fallback, so it is deliberately
@@ -41,11 +67,26 @@ const canvas = document.getElementById('simCanvas');
 const ctx = canvas.getContext('2d');
 const tourPanel = document.getElementById('tour-panel');
 
-const OMEGA = 1.9;                          // constant throughout — no slow-down when the plot appears
-const GRAPH_WINDOW = 2 * Math.PI / OMEGA;   // exactly one period
+const DEFAULT_OMEGA = 1.9;
+const DEFAULT_Y0 = 1.2;
+let OMEGA = DEFAULT_OMEGA;                  // live-adjustable on the disp-x slide only; every other
+                                             // slide relies on it sitting at DEFAULT_OMEGA
+// Fixed to the default period, not the live OMEGA — so when the omega slider
+// changes OMEGA, the window's real-time span stays put and the sine visibly
+// compresses/stretches instead of being silently rescaled back to one period.
+function graphWindow() { return 2 * Math.PI / DEFAULT_OMEGA; }
 const UI_FONT = '600 13px "Segoe UI", system-ui, sans-serif';
-const SYM_FONT = 'italic 700 16px Georgia, "Times New Roman", serif';
+const MATH_FACE = "'STIX Two Text', Georgia, 'Times New Roman', serif";
+const SYM_FONT = 'italic 700 16px ' + MATH_FACE;
+// the canvas will only paint a webfont the document has actually loaded
+if (document.fonts && document.fonts.load) {
+    document.fonts.load('italic 700 16px "STIX Two Text"');
+    document.fonts.load('italic 700 11px "STIX Two Text"');
+}
 const C_DISP = '#FF7F00', C_VEL = '#00A86B', C_ACC = '#00A3E0';
+// force gets its own colour: it is not acceleration, even though the demo
+// ends by showing the two have the same shape
+const C_FORCE = '#dc2626';
 const C_LINE = '#e2e8f0', C_MUTED = '#94a3b8';
 const MARKS_NEEDED = 4;                     // enough dots that the shape is the learner's, not ours
 
@@ -61,11 +102,26 @@ function Anim(initial, tau) {
 // pixels-per-unit, so the spring, the graph and the phase circle all zoom
 // together and never disagree about how big one unit of displacement is.
 const springX = Anim(0);
+const dispArrow = Anim(0);       // the displacement arrow eases in with the pull
+// x-anchor of the single displacement vector's base. On most slides it sits
+// beside the spring; on the phasor slide it slides over to the phase-circle
+// centre and becomes that arrow, rather than the two cross-fading.
+const dispVecX = Anim(0, 0.5);
+const forceArrow = Anim(0);      // ditto the restoring-force arrow on the mass
+const velArrow = Anim(0);        // ditto the velocity arrow on the mass
 const graphOpacity = Anim(0);
 const phaseOpacity = Anim(0);
 const graphDim = Anim(1);        // earlier views are dimmed, not deleted
 const zoom = Anim(1, 0.45);
-const ALL_ANIMS = [springX, graphOpacity, phaseOpacity, graphDim, zoom];
+// the trailer shows two rows of visuals, so it lifts the shared zero out of the
+// vertical centre; every other slide leaves this at 0
+const rowShift = Anim(0, 0.45);
+// how far the phase circle has been rotated to face us: 0 is edge-on (the
+// circle seen as a single oscillating vertical line — literally the
+// displacement arrow) and 1 is face-on. Only the slide that introduces the
+// circle ever plays this; every other slide sits at 1.
+const phaseOpen = Anim(1, 0.9);
+const ALL_ANIMS = [springX, dispArrow, dispVecX, forceArrow, velArrow, graphOpacity, phaseOpacity, graphDim, zoom, rowShift, phaseOpen];
 
 // ── Layout (all derived from the stage size, so it survives a resize) ──
 function resize() {
@@ -81,7 +137,8 @@ function resize() {
 const pivotY = () => Math.max(56, Math.min(110, H * 0.15));
 // the shared zero: the spring's equilibrium, the graph's midline and the
 // phase circle's centre are all literally this one number
-const restY = () => pivotY() + Math.min(220, (H - pivotY()) * 0.42);
+const baseRestY = () => pivotY() + Math.min(220, (H - pivotY()) * 0.42);
+const restY = () => baseRestY() - rowShift.value;
 // shared px-per-unit for the spring arrow, the graph AND the phase circle
 const ampBase = () => Math.max(34, Math.min(65, (H - restY()) * 0.34));
 const AMP = () => ampBase() * zoom.value;
@@ -93,10 +150,26 @@ let released = false;
 let y0 = 0;
 let tRelease = 0;
 let simTime = 0;
+let uiTime = 0;   // unlike simTime, never freezes while dragging/holding — for scripted loop animations
 let lastFrame = performance.now();
+let lastActionDone = false;
 
 let dragging = false;
 let dragY = 0;
+let holdGlide = null;      // target the held mass is easing towards, if any
+// `dragging` also means "the tour is posing the mass", which is not the same as
+// the learner having hold of it — only the latter earns the grabbed styling
+let handHeld = false;
+// on a "pose it yourself" slide, letting go leaves the mass where it was put
+// instead of releasing it into an oscillation
+let poseMode = false;
+// A spring constant in newtons per unit of displacement, so the restoring force
+// can be quoted as a real quantity rather than an unlabelled arrow length.
+const K_SPRING = 0.5;
+const N_PER_PX = 90;                       // pixels per newton, for the arrow
+// displacement measured the way the slides state it: above equilibrium positive
+function displacementUp() { return -currentDisplacement(); }
+function restoringForce() { return -K_SPRING * displacementUp(); }
 const MAX_PULL = 1.35;
 
 function currentDisplacement() {
@@ -200,29 +273,40 @@ function drawArrowDiag(x0, y0p, x1, y1p, color, alpha) {
 
 function phaseCircleCenterX() { return W * 0.34; }
 
+// The rotating radius vector's tip for any of the three quantities — velocity
+// leads displacement by 90°, acceleration by 180°, same radius, same centre.
+function phasorTip(q) {
+    const cx = phaseCircleCenterX(), cy = restY();
+    const radius = Math.abs(y0) * AMP();
+    const theta = OMEGA * (simTime - tRelease);
+    const sign = Math.sign(y0 || 1);
+    // horizontal extent is squashed while the circle is still turning towards us
+    const o = phaseOpen.value;
+    if (q === 'vel') return { x: cx + radius * Math.cos(theta) * o, y: cy - radius * Math.sin(theta) * sign };
+    if (q === 'acc') return { x: cx - radius * Math.sin(theta) * o, y: cy - radius * Math.cos(theta) * sign };
+    return { x: cx + radius * Math.sin(theta) * o, y: cy + radius * Math.cos(theta) * sign };
+}
+
 function drawPhaseCircle(alpha) {
     if (alpha < 0.01) return;
     const cx = phaseCircleCenterX();
     const cy = restY();
     const radius = Math.abs(y0) * AMP();
-    const theta = OMEGA * (simTime - tRelease);
-    const px = cx + radius * Math.sin(theta);
-    const py = cy + Math.abs(y0) * AMP() * Math.cos(theta) * Math.sign(y0 || 1);
-    // py == restY() + disp*AMP(), by construction — same height as the spring arrow
 
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.strokeStyle = C_LINE;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy, Math.max(0.4, radius * phaseOpen.value), radius, 0, 0, Math.PI * 2);
     ctx.stroke();
 
     ctx.setLineDash([5, 5]);
     ctx.strokeStyle = C_MUTED;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(cx - radius - 20, cy); ctx.lineTo(cx + radius + 20, cy);
+    const halfAxis = radius * phaseOpen.value + 20;
+    ctx.moveTo(cx - halfAxis, cy); ctx.lineTo(cx + halfAxis, cy);
     ctx.stroke();
     ctx.setLineDash([]);
 
@@ -231,30 +315,31 @@ function drawPhaseCircle(alpha) {
 
     ctx.restore();
 
-    drawArrowDiag(cx, cy, px, py, C_DISP, alpha);
+    // the disp phasor arrow itself is drawn in drawSpringScene, as the single
+    // vector that slides over from beside the spring rather than a separate
+    // one cross-fading in here
+
+    // the trailer's "finished picture" shows all three phasors at once
+    if (trailerActive) {
+        const v = phasorTip('vel'), a = phasorTip('acc');
+        drawArrowDiag(cx, cy, v.x, v.y, C_VEL, alpha);
+        drawArrowDiag(cx, cy, a.x, a.y, C_ACC, alpha);
+    }
 }
 
 // Dashed guide connecting the spring's arrow tip -> (phasor tip, if visible) ->
 // the graph's live cursor arrow, if visible. All three sit at the exact same
-// height by construction, since they're all restY() + disp*AMP().
-function drawAlignmentGuide() {
-    if (activeQuantity !== 'disp') return;
-    const gOpacity = graphOpacity.value * graphDim.value, pOpacity = phaseOpacity.value;
-    if (gOpacity < 0.02 && pOpacity < 0.02) return;
-
-    const y = toPx(currentDisplacement());
-    const xs = [springX.value + 55];
-    if (pOpacity > 0.02) {
-        const theta = OMEGA * (simTime - tRelease);
-        xs.push(phaseCircleCenterX() + Math.abs(y0) * AMP() * Math.sin(theta));
-    }
-    if (gOpacity > 0.02) xs.push(graphCursorPos().x);
+// height by construction, since they're all restY() + value*AMP().
+function drawAlignmentGuideFor(q, y, springAnchorX, gOpacity, pOpacity) {
+    const xs = [springAnchorX];
+    if (pOpacity > 0.02) xs.push(phasorTip(q).x);
+    if (gOpacity > 0.02) xs.push(graphCursorPos(q).x);
     if (xs.length < 2) return;
 
     ctx.save();
     ctx.globalAlpha = Math.max(gOpacity, pOpacity) * 0.5;
     ctx.setLineDash([4, 4]);
-    ctx.strokeStyle = C_DISP;
+    ctx.strokeStyle = layers[q].color;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(Math.min(...xs), y);
@@ -262,8 +347,22 @@ function drawAlignmentGuide() {
     ctx.stroke();
     ctx.restore();
 }
+function drawAlignmentGuide() {
+    const gOpacity = graphOpacity.value * graphDim.value, pOpacity = phaseOpacity.value;
+    if (gOpacity < 0.02 && pOpacity < 0.02) return;
 
-function drawSpringScene(showEquilibriumMark, showDisplacementArrow) {
+    // the trailer's "finished picture" aligns all three lanes at once
+    if (trailerActive) {
+        if (!released) return;
+        QS.forEach(q => drawAlignmentGuideFor(q, restY() + rawValue(q) * AMP(),
+            springX.value + TRAILER_LANES[q], gOpacity, pOpacity));
+        return;
+    }
+    if (activeQuantity !== 'disp') return;
+    drawAlignmentGuideFor('disp', toPx(currentDisplacement()), springX.value + 55, gOpacity, pOpacity);
+}
+
+function drawSpringScene(showEquilibriumMark, showDisplacementArrow, hideEquilibriumLabel) {
     const x = springX.value;
     const yRest = restY();
     const disp = currentDisplacement();
@@ -285,14 +384,20 @@ function drawSpringScene(showEquilibriumMark, showDisplacementArrow) {
         ctx.lineTo(x + 90, yRest);
         ctx.stroke();
         ctx.restore();
-        ctx.font = UI_FONT;
-        ctx.fillStyle = C_MUTED;
-        ctx.textAlign = 'left';
-        ctx.fillText('equilibrium', x + 96, yRest + 4);
+        if (!hideEquilibriumLabel) {
+            ctx.font = UI_FONT;
+            ctx.fillStyle = C_MUTED;
+            // on the left, clear of the displacement arrow and the force arrows —
+            // unless the spring has slid so far left that the label would clip, in
+            // which case it goes back to the right rather than off the stage
+            const fits = x - 140 - ctx.measureText('equilibrium').width > 4;
+            ctx.textAlign = fits ? 'right' : 'left';
+            ctx.fillText('equilibrium', fits ? x - 140 : x + 96, yRest + 4);
+        }
     }
 
-    const hot = dragging || (dragEnabled && !released);
-    if (hot && !dragging) {
+    const hot = handHeld || (dragEnabled && !released);
+    if (hot && !handHeld) {
         // a soft halo on the one thing that is currently grabbable
         ctx.save();
         ctx.globalAlpha = 0.25 + 0.2 * Math.sin(simTime * 3);
@@ -300,11 +405,11 @@ function drawSpringScene(showEquilibriumMark, showDisplacementArrow) {
         ctx.beginPath(); ctx.arc(x, massY, 34, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
     }
-    ctx.fillStyle = dragging ? '#fde68a' : '#b8c4cc';
+    ctx.fillStyle = handHeld ? '#fde68a' : '#b8c4cc';
     ctx.beginPath();
     ctx.arc(x, massY, 22, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = dragging ? '#f59e0b' : '#78909c';
+    ctx.strokeStyle = handHeld ? '#f59e0b' : '#78909c';
     ctx.lineWidth = 3;
     ctx.stroke();
 
@@ -339,9 +444,82 @@ function drawSpringScene(showEquilibriumMark, showDisplacementArrow) {
         }
     }
 
-    if (showDisplacementArrow && Math.abs(disp) > 0.01) {
-        drawArrowV(x + 55, yRest, massY, C_DISP, 'displacement');
+    if (forceArrow.value > 0.01) {
+        const F = restoringForce();
+        const a = forceArrow.value;
+        const fx = x - 55;
+        if (Math.abs(F) > 0.005) drawArrowV(fx, massY, massY - F * N_PER_PX, C_FORCE, null, a);
+        // the value, read out to the left so it never crowds the mass
+        ctx.save();
+        ctx.globalAlpha = a;
+        const ty = massY - F * N_PER_PX / 2 + 4;
+        ctx.font = UI_FONT;
+        const tail = ' = ' + Math.abs(F).toFixed(2) + ' N';
+        const wide = symWidth('F', null) + ctx.measureText(tail).width;
+        let tx = fx - 14 - wide;
+        tx += symLabel('F', null, tx, ty, C_FORCE, 'left');
+        ctx.font = UI_FONT;
+        ctx.fillStyle = C_FORCE;
+        ctx.textAlign = 'left';
+        ctx.fillText(tail, tx, ty);
+        ctx.restore();
     }
+
+    if (velArrow.value > 0.01) {
+        const v = currentVelocity() / OMEGA;   // scaled to the same amplitude as displacement
+        const a = velArrow.value;
+        const vx = x + 55;
+        if (Math.abs(v) > 0.01) drawArrowV(vx, massY, massY - v * AMP(), C_VEL, null, a);
+        ctx.save();
+        ctx.globalAlpha = a;
+        ctx.font = UI_FONT;
+        ctx.fillStyle = C_VEL;
+        ctx.textAlign = 'left';
+        symLabel('v', null, vx + 14, massY - v * AMP() / 2 + 4, C_VEL, 'left');
+        ctx.restore();
+    }
+
+    // One vector for displacement, everywhere. Normally it hangs beside the
+    // spring; on the phasor slide it slides its base over to the phase-circle
+    // centre and its tip follows the rotation, instead of two arrows
+    // cross-fading into each other.
+    const vecAlpha = Math.max(dispArrow.value, phaseOpacity.value);
+    if (vecAlpha > 0.01 && Math.abs(disp) > 0.01) {
+        const vx = dispVecX.value;
+        const onPhasor = steps[step].labelPhasorDisp;
+        let tipX = vx, tipY = massY;
+        if (onPhasor) {
+            const tip = phasorTip('disp');
+            tipX = vx + (tip.x - phaseCircleCenterX());
+            tipY = tip.y;
+        }
+        drawArrowDiag(vx, yRest, tipX, tipY, C_DISP, vecAlpha);
+        ctx.save();
+        ctx.globalAlpha = vecAlpha;
+        const ty = (yRest + tipY) / 2 + (onPhasor ? -8 : 22);
+        let tx = (onPhasor ? tipX : vx) + 14;
+        tx += symLabel('x', null, tx, ty, C_DISP, 'left');
+        // the live signed value only makes sense beside the spring \u2014 above
+        // equilibrium counts as positive, the way the slide states it
+        if (!onPhasor) {
+            ctx.font = UI_FONT;
+            ctx.fillStyle = C_DISP;
+            ctx.textAlign = 'left';
+            const v = -disp;
+            ctx.fillText(' = ' + (v < 0 ? '\u2212' : '') + Math.abs(v).toFixed(2), tx, ty);
+        }
+        ctx.restore();
+    }
+}
+
+// A fixed-length force arrow for the "double the displacement" loop — deliberately
+// NOT scaled by the actual restoring force, so the picture doesn't give the answer
+// away before the learner has predicted it.
+const CONST_FORCE_LEN = 42;
+function drawConstantForceArrow() {
+    const x = springX.value, massY = toPx(currentDisplacement());
+    const fx = x - 55;
+    drawArrowV(fx, massY, massY - CONST_FORCE_LEN, C_FORCE, null, 1);
 }
 
 // ── Pointer + keyboard input ──────────────────────────────────────────
@@ -366,7 +544,9 @@ canvas.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         canvas.setPointerCapture(e.pointerId);
         dragging = true;
+        handHeld = true;
         released = false;
+        holdGlide = null;
         dragY = clampPull(pointerToDisplacement(e.clientY));
         return;
     }
@@ -375,12 +555,16 @@ canvas.addEventListener('pointerdown', (e) => {
     if (canMark()) { e.preventDefault(); markPoint(); }
 });
 canvas.addEventListener('pointermove', (e) => {
-    if (dragging) { dragY = clampPull(pointerToDisplacement(e.clientY)); return; }
+    // only a real grab moves the mass — while the tour is posing it, `dragging`
+    // is true but the pointer must not touch it
+    if (handHeld) { holdGlide = null; dragY = clampPull(pointerToDisplacement(e.clientY)); return; }
     canvas.style.cursor = (dragEnabled && withinMassHit(e)) ? 'grab'
         : (canMark() ? 'pointer' : 'default');
 });
 function endDrag() {
-    if (!dragging) return;
+    if (!handHeld) return;             // a tour-posed mass is not the learner's to release
+    handHeld = false;
+    if (poseMode) { checkGate(); return; }
     dragging = false;
     if (Math.abs(dragY) < 0.15) { dragY = 0; return; }   // a stray tap isn't a release
     y0 = dragY;
@@ -396,10 +580,11 @@ canvas.addEventListener('keydown', (e) => {
     if (dragEnabled && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
         e.preventDefault();
         if (!dragging) { dragging = true; released = false; dragY = currentDisplacement(); }
+        handHeld = true;
         dragY = clampPull(dragY + (e.key === 'ArrowDown' ? 0.15 : -0.15));
         return;
     }
-    if (dragging && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); endDrag(); return; }
+    if (handHeld && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); endDrag(); return; }
     if (canMark() && (e.key === 'm' || e.key === 'M' || e.key === ' ')) { e.preventDefault(); markPoint(); }
 });
 // step navigation from anywhere that isn't a button/input
@@ -430,8 +615,8 @@ function rawValue(q) {
 
 function graphNowT() {
     if (graphStartT === null) return 0;
-    const raw = (simTime - graphStartT) % GRAPH_WINDOW;
-    return raw < 0 ? raw + GRAPH_WINDOW : raw;
+    const raw = (simTime - graphStartT) % graphWindow();
+    return raw < 0 ? raw + graphWindow() : raw;
 }
 
 let markFlashT = -10;
@@ -468,14 +653,14 @@ function curveValue(q, phase) {
 function drawLayerCurve(q, alpha) {
     const { x, w } = graphRect();
     const midY = restY(), amp = AMP();
-    const scaleX = w / GRAPH_WINDOW;
+    const scaleX = w / graphWindow();
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.strokeStyle = layers[q].color;
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     for (let i = 0; i <= 160; i++) {
-        const t = (GRAPH_WINDOW * i) / 160;
+        const t = (graphWindow() * i) / 160;
         const val = curveValue(q, OMEGA * ((graphStartT + t) - tRelease));
         const px = x + t * scaleX;
         const py = midY + val * amp;
@@ -485,9 +670,12 @@ function drawLayerCurve(q, alpha) {
     ctx.restore();
 }
 
-function graphCursorPos() {
+function graphCursorX() {
     const { x, w } = graphRect();
-    return { x: x + graphNowT() * (w / GRAPH_WINDOW), y: restY() + rawValue(activeQuantity) * AMP() };
+    return x + graphNowT() * (w / graphWindow());
+}
+function graphCursorPos(q) {
+    return { x: graphCursorX(), y: restY() + rawValue(q || activeQuantity) * AMP() };
 }
 
 function drawGraph() {
@@ -507,39 +695,30 @@ function drawGraph() {
     ctx.moveTo(x, y); ctx.lineTo(x, y + h);
     ctx.stroke();
 
-    ctx.font = UI_FONT;
+    ctx.font = SYM_FONT;
     ctx.fillStyle = C_MUTED;
     ctx.textAlign = 'right';
     ctx.fillText('0', x - 8, midY + 4);
-    ctx.fillText('+', x - 8, midY + amp + 4);
-    ctx.fillText('−', x - 8, midY - amp + 4);
-    ctx.textAlign = 'center';
-    ctx.fillText('one full period', x + w / 2, y + h + 20);
-    ctx.textAlign = 'right';
-    ctx.fillText('time →', x + w, y + h + 20);
-
-    // which quantity the dots you place right now belong to
-    ctx.textAlign = 'left';
-    ctx.fillStyle = layers[activeQuantity].color;
-    ctx.font = '700 14px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(layers[activeQuantity].label + ' vs time', x + 4, y - 10);
+    ctx.fillText('t →', x + w, y + h + 20);
     ctx.restore();
 
-    // previously-revealed layers stay visible, dimmed — retired, not deleted
+    // previously-revealed layers stay visible, dimmed — retired, not deleted.
+    // Not in the trailer though: there all three curves are the subject.
+    const retired = trailerActive ? 1 : 0.4;
     QS.forEach(q => {
         if (q === activeQuantity || !layers[q].revealed) return;
-        drawLayerCurve(q, alpha * 0.4);
-        drawLayerDots(q, alpha * 0.4);
+        drawLayerCurve(q, alpha * retired);
+        drawLayerDots(q, alpha * retired);
         // name each faded curve where it peaks, so the picture stays readable
         const { x: gx, w: gw } = graphRect();
         ctx.save();
-        ctx.globalAlpha = alpha * 0.55;
-        ctx.font = UI_FONT;
+        ctx.globalAlpha = alpha * (trailerActive ? 1 : 0.55);
+        ctx.font = SYM_FONT;
         ctx.fillStyle = layers[q].color;
         ctx.textAlign = 'left';
-        const t = GRAPH_WINDOW * 0.5;
+        const t = graphWindow() * 0.5;
         const val = curveValue(q, OMEGA * ((graphStartT + t) - tRelease));
-        ctx.fillText(layers[q].sym, gx + t * (gw / GRAPH_WINDOW) + 6, midY + val * amp + (val > 0 ? 16 : -8));
+        ctx.fillText(layers[q].sym, gx + t * (gw / graphWindow()) + 6, midY + val * amp + (val > 0 ? 16 : -8));
         ctx.restore();
     });
 
@@ -560,12 +739,20 @@ function drawGraph() {
     ctx.restore();
 
     drawArrowV(cx, midY, cy, layers[activeQuantity].color, null, alpha);
+
+    // the trailer's "finished picture" shows all three cursor arrows at once
+    if (trailerActive) {
+        QS.forEach(q => {
+            if (q === activeQuantity) return;
+            drawArrowV(cx, midY, graphCursorPos(q).y, layers[q].color, null, alpha);
+        });
+    }
 }
 
 function drawLayerDots(q, alpha) {
     const { x, w } = graphRect();
     const midY = restY(), amp = AMP();
-    const scaleX = w / GRAPH_WINDOW;
+    const scaleX = w / graphWindow();
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.fillStyle = layers[q].color;
@@ -595,14 +782,91 @@ function drawOppositionArrows(alpha) {
     ctx.fillText('a', ax, yRest + accVal * AMP() + (accVal > 0 ? 20 : -14));
     ctx.restore();
 }
+// Every colour is on screen at once in the trailer and nothing has named any
+// of them yet, so the key sits on the stage with the picture it explains —
+// a single row tucked into the bottom-right corner, clear of every plot.
+function drawTrailerKey(alpha) {
+    if (!trailerActive || alpha < 0.01) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = UI_FONT;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+
+    const entries = QS.map(q => ({
+        color: layers[q].color, word: layers[q].label, base: layers[q].sym
+    })).concat([
+        { color: C_PE,    word: 'potential energy', base: 'E', sub: 'p' },
+        { color: C_KE,    word: 'kinetic energy',   base: 'E', sub: 'k' },
+        { color: C_FORCE, word: 'force',            base: 'F' }
+    ]);
+    // it sits directly beneath the energy-vs-time plot, centred on it — the
+    // word in UI text and the symbol set as maths (no brackets), laid out in
+    // two columns so the key stays three lines deep rather than six
+    const eR = energyRect();
+    const lineH = 19;
+    const COL_GAP = 28;
+
+    const wordW = (t) => { ctx.font = UI_FONT; return ctx.measureText(t).width; };
+    const rowW = e => 22 + wordW(e.word + ' ') + symWidth(e.base, e.sub);
+    // fill the left column top-to-bottom first, so a 5-entry key leaves its
+    // gap at the bottom right rather than mid-list
+    const nRows = Math.ceil(entries.length / 2);
+    const colW = [0, 1].map(c =>
+        Math.max(0, ...entries.slice(c * nRows, (c + 1) * nRows).map(rowW)));
+    const blockW = colW[0] + COL_GAP + colW[1];
+    // one block, centred under the energy-vs-time plot above it
+    const left = eR.x + eR.w / 2 - blockW / 2;
+    // the key is the one piece of text on the trailer the learner actually has
+    // to read, so it is drawn oversized — scaled about its own top-centre so
+    // the block stays centred on the plot and anchored below it
+    const KEY_SCALE = 1.2;
+    const cx = eR.x + eR.w / 2;
+    const yTop = Math.min(eR.y + eR.h + 46,
+                          H - 18 - lineH * (nRows - 1) * KEY_SCALE);
+    ctx.translate(cx, yTop);
+    ctx.scale(KEY_SCALE, KEY_SCALE);
+    ctx.translate(-cx, -yTop);
+
+    // a hairline rounded frame, so the key reads as a key rather than as more
+    // labels loose on the stage
+    const PAD_X = 12, PAD_Y = 10;
+    ctx.beginPath();
+    ctx.roundRect(left - PAD_X, yTop - lineH / 2 - PAD_Y + 2,
+                  blockW + PAD_X * 2, lineH * nRows + PAD_Y * 2 - 2, 8);
+    ctx.strokeStyle = C_MUTED;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    entries.forEach((e, i) => {
+        const col = Math.floor(i / nRows);
+        const x0 = left + (col ? colW[0] + COL_GAP : 0);
+        const y = yTop + (i - col * nRows) * lineH;
+        ctx.fillStyle = e.color;
+        ctx.fillRect(x0, y - 2, 16, 4);
+        ctx.textAlign = 'left';
+        let tx = x0 + 22;
+        ctx.font = UI_FONT;
+        ctx.fillStyle = e.color;
+        const head = e.word + ' ';
+        ctx.fillText(head, tx, y);
+        tx += ctx.measureText(head).width;
+        symLabel(e.base, e.sub, tx, y, e.color, 'left');
+    });
+
+    ctx.restore();
+    ctx.textBaseline = 'alphabetic';
+}
+
 // The opening trailer shows the finished picture, so it shows all three
 // arrows on the mass at once — x, v and a in their own lanes, each measured
 // from the same equilibrium line the graph and the phasor share.
 let trailerActive = false;
+const TRAILER_LANES = { disp: 40, vel: 78, acc: 116 };
 function drawTrailerArrows() {
     if (!trailerActive || !released) return;
     const yRest = restY(), amp = AMP();
-    const lanes = { disp: 40, vel: 78, acc: 116 };
+    const lanes = TRAILER_LANES;
     QS.forEach(q => {
         const val = rawValue(q);
         if (Math.abs(val) < 0.02) return;
@@ -618,25 +882,379 @@ function drawTrailerArrows() {
     });
 }
 
+// ── Trailer second row: energy vs time, and force vs displacement ────────
+// Drawn on the open stage exactly like the sine curves and the phasor above
+// them — hairline axes, no frame, no box — so the trailer reads as one
+// picture in two rows rather than a diagram with insets pinned to it.
+// Energy gets its own palette. Reusing the displacement and velocity colours
+// would imply PE *is* x and KE *is* v, which is exactly the confusion to avoid.
+const C_PE = '#7c3aed', C_KE = '#eab308';
+
+// The band below the top row. Left column sits under the phase circle, right
+// column under the graph, so the two rows share their vertical gridlines.
+function rowTwoBand() {
+    const top = restY() + graphRect().h / 2 + 34;
+    // the second row matches the height of the displacement-vs-time plot above
+    // it, so the three plots read as one family — clamped if the stage is short
+    const h = Math.max(0, Math.min(graphRect().h, H - 52 - top));
+    return { top, bottom: top + h, h };
+}
+function energyRect() {
+    const b = rowTwoBand();
+    const g = graphRect();
+    // as tall as the displacement curve above it is peak-to-peak: the graph's
+    // rect is mostly air, so matching its rect would tower over it
+    return { x: g.x, y: b.top, w: g.w, h: Math.min(b.h, 2 * AMP()) };
+}
+// The trailer's left column holds the two displacement-axis plots STACKED —
+// potential energy above, force below — so they share one vertical gridline
+// and one horizontal axis, read top to bottom as "the bowl, and its slope".
+// Only the lower plot labels the shared axis.
+const ROW_TWO_GAP = 18;
+function rowTwoLeftColumn() {
+    const b = rowTwoBand();
+    const left = 16;
+    const right = graphRect().x - 72;      // gutter before the energy plot
+    const w = Math.min(260, right - left);
+    const h = Math.max(0, (b.h - ROW_TWO_GAP) / 2);
+    return { x: left + Math.max(0, (right - left - w) / 2), w, top: b.top, h };
+}
+function forceRect() {
+    if (trailerActive) {
+        const c = rowTwoLeftColumn();
+        return { x: c.x, y: c.top + c.h + ROW_TWO_GAP, w: c.w, h: c.h };
+    }
+    // on its own slides it gets the right-hand two thirds of the stage
+    const w = W * 0.46, h = Math.min(H - 140, w * 0.75);
+    return { x: W * 0.42, y: restY() - h / 2, w, h };
+}
+// Potential energy vs displacement: the third member of the trailer's second
+// row, sharing the force plot's displacement axis so the two read as a pair —
+// the straight line of F = −kx sitting beside the bowl it comes from.
+function potentialRect() {
+    if (trailerActive) {
+        const c = rowTwoLeftColumn();
+        return { x: c.x, y: c.top, w: c.w, h: c.h };
+    }
+    // on its own slide it gets the same real estate as the force plot does
+    const w = W * 0.46, h = Math.min(H - 140, w * 0.75);
+    return { x: W * 0.42, y: restY() - h / 2, w, h };
+}
+
+function drawPotentialPlot(alpha) {
+    const r = potentialRect();
+    if (r.h < 44 || r.w < 70) return;
+    const midX = r.x + r.w / 2;
+    const base = r.y + r.h * 0.88;      // energy is never negative: zero sits low
+    const halfW = r.w * 0.42, tall = r.h * 0.74;
+    // right means displaced UP, matching the force plot beside it
+    const at = u => ({ x: midX - u * halfW, y: base - u * u * tall });
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    ctx.strokeStyle = C_LINE;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(r.x, base); ctx.lineTo(r.x + r.w, base);
+    ctx.moveTo(midX, r.y); ctx.lineTo(midX, base + 10);
+    ctx.stroke();
+
+    ctx.strokeStyle = C_PE;
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let i = 0; i <= 48; i++) {
+        const p = at(-1 + 2 * i / 48);
+        i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y);
+    }
+    ctx.stroke();
+
+    // the mass rides the bowl it is actually in
+    const span = Math.max(0.001, Math.abs(y0));
+    const p = at(currentDisplacement() / span);
+    ctx.fillStyle = C_PE;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 5, 0, Math.PI * 2); ctx.fill();
+
+    // the shared axis is labelled once, by the force plot underneath — except
+    // on its own slide, where there is no force plot to do it
+    if (!trailerActive) axisLabel('x →', r.x + r.w, base + 20, C_MUTED, 'right', true);
+    symLabel('E', 'p', midX + 8, r.y + 12, C_MUTED, 'left');
+    ctx.restore();
+}
+
+// A symbol with a real subscript: the Unicode subscript letters are missing
+// from most serif faces, so E-sub-p is drawn as two runs rather than one glyph.
+const SUB_FONT = 'italic 700 11px ' + MATH_FACE;
+function symWidth(base, sub) {
+    ctx.font = SYM_FONT;
+    let w = ctx.measureText(base).width;
+    if (sub) { ctx.font = SUB_FONT; w += ctx.measureText(sub).width + 1; }
+    return w;
+}
+function symLabel(base, sub, x, y, color, align) {
+    const w = symWidth(base, sub);
+    let x0 = x;
+    if (align === 'center') x0 = x - w / 2;
+    else if (align === 'right') x0 = x - w;
+    ctx.fillStyle = color;
+    ctx.textAlign = 'left';
+    ctx.font = SYM_FONT;
+    ctx.fillText(base, x0, y);
+    if (sub) {
+        ctx.font = SUB_FONT;
+        ctx.fillText(sub, x0 + symWidth(base, null) + 1, y + 4);
+    }
+    return w;
+}
+
+// `sym` draws the label in the italic serif the phasor symbols use, so every
+// mathematical symbol on the stage reads as maths rather than as UI chrome
+function axisLabel(text, x, y, color, align, sym) {
+    ctx.font = sym ? SYM_FONT : UI_FONT;
+    ctx.fillStyle = color;
+    ctx.textAlign = align || 'left';
+    ctx.fillText(text, x, y);
+}
+
+// Energy vs time. KE = ½v², PE = ½ω²x², in units where m = 1; the total is
+// flat, which is the whole reason this panel is worth drawing.
+function energyAt(phase) {
+    const x = y0 * Math.cos(phase);
+    const v = -y0 * OMEGA * Math.sin(phase);
+    return { pe: 0.5 * OMEGA * OMEGA * x * x, ke: 0.5 * v * v };
+}
+function drawEnergyPlot(alpha) {
+    const r = energyRect();
+    if (r.h < 60) return;
+    const eTot = 0.5 * OMEGA * OMEGA * y0 * y0 || 1;
+    const base = r.y + r.h;                       // energy is never negative: zero is the floor
+    const toY = e => base - (e / eTot) * r.h * 0.86;
+    const px = t => r.x + (t / graphWindow()) * r.w;
+    const eAt = t => energyAt(OMEGA * ((graphStartT + t) - tRelease));
+    const N = 160;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    ctx.strokeStyle = C_LINE;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(r.x, base); ctx.lineTo(r.x + r.w, base);
+    ctx.moveTo(r.x, r.y); ctx.lineTo(r.x, base);
+    ctx.stroke();
+
+    // Stacked areas: PE from the floor, KE stacked on top of it. The whole
+    // point is the shape of the stack — a flat ceiling with a boundary that
+    // sloshes, so the two areas visibly trade with each other and the total
+    // never moves. No third curve needed to say "energy is conserved".
+    const band = (lo, hi, color) => {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        for (let i = 0; i <= N; i++) {
+            const t = (graphWindow() * i) / N, e = eAt(t);
+            const y = toY(hi(e));
+            i ? ctx.lineTo(px(t), y) : ctx.moveTo(px(t), y);
+        }
+        for (let i = N; i >= 0; i--) {
+            const t = (graphWindow() * i) / N, e = eAt(t);
+            ctx.lineTo(px(t), toY(lo(e)));
+        }
+        ctx.closePath();
+        ctx.fill();
+    };
+    ctx.globalAlpha = alpha * 0.55;
+    band(() => 0, e => e.pe, C_PE);
+    band(e => e.pe, e => e.pe + e.ke, C_KE);
+    ctx.globalAlpha = alpha;
+
+    // the boundary between them — the flat ceiling is the top of the KE band
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = C_PE;
+    ctx.beginPath();
+    for (let i = 0; i <= N; i++) {
+        const t = (graphWindow() * i) / N;
+        const y = toY(eAt(t).pe);
+        i ? ctx.lineTo(px(t), y) : ctx.moveTo(px(t), y);
+    }
+    ctx.stroke();
+    // the same moving "now" cursor the graph above it uses, at the same x
+    const cx = px(graphNowT());
+    const now = energyAt(OMEGA * (simTime - tRelease));
+    ctx.strokeStyle = '#f1f5f9';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(cx, r.y); ctx.lineTo(cx, base); ctx.stroke();
+    ctx.fillStyle = C_PE;
+    ctx.beginPath(); ctx.arc(cx, toY(now.pe), 4, 0, Math.PI * 2); ctx.fill();
+
+    // labels sit inside their own band, half way up it
+    const half = t => {
+        const e = eAt(t);
+        return { pe: (toY(0) + toY(e.pe)) / 2, ke: (toY(e.pe) + toY(e.pe + e.ke)) / 2 };
+    };
+    const lp = half(graphWindow() * 0.5), lk = half(graphWindow() * 0.25);
+    axisLabel('E', r.x - 8, r.y + 12, C_MUTED, 'right', true);
+    axisLabel('t →', r.x + r.w, base + 20, C_MUTED, 'right', true);
+    symLabel('E', 'p', px(graphWindow() * 0.5), lp.pe + 4, C_PE, 'center');
+    symLabel('E', 'k', px(graphWindow() * 0.25), lk.ke + 4, C_KE, 'center');
+    ctx.restore();
+}
+
+// ── Force vs displacement ────────────────────────────────────────────────
+// Built up a point at a time by the arc that asks for the force at, below and
+// above equilibrium, then reused whole in the trailer's second row. Vertical
+// axis is force with UP on the screen meaning an upward push, horizontal axis
+// is displacement with RIGHT meaning displaced upward — so F = −kx falls.
+const fxOpacity = Anim(0);
+const exOpacity = Anim(0);
+let fxLine = false;     // the straight line through the origin
+let fxLive = false;     // a vector that follows the moving mass
+function fxShow(opts) {
+    fxLine = !!(opts && opts.line);
+    fxLive = !!(opts && opts.live);
+}
+
+function drawForcePlot(alpha) {
+    const r = forceRect();
+    if (r.h < 44) return;
+    const midX = r.x + r.w / 2, midY = r.y + r.h / 2;
+    const halfW = r.w * 0.42, halfH = r.h * 0.40;
+    // right means displaced UP, so the restoring force makes the line fall
+    const at = u => ({ x: midX - u * halfW, y: midY - u * halfH });
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    ctx.strokeStyle = C_LINE;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(r.x, midY); ctx.lineTo(r.x + r.w, midY);
+    ctx.moveTo(midX, r.y); ctx.lineTo(midX, r.y + r.h);
+    ctx.stroke();
+
+    if (fxLine || trailerActive) {
+        ctx.strokeStyle = C_FORCE;
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        const a = at(-1), b = at(1);
+        ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+    }
+
+    if (fxLive || trailerActive) {
+        const span = Math.max(0.001, Math.abs(y0));
+        const p = at(currentDisplacement() / span);
+        drawArrowV(p.x, midY, p.y, C_FORCE, null, alpha);
+    }
+
+    axisLabel('x →', r.x + r.w, midY + 20, C_MUTED, 'right', true);
+    axisLabel('F', midX + 8, r.y + 12, C_MUTED, 'left', true);
+    ctx.restore();
+}
+
+const rowTwoOpacity = Anim(0);
+ALL_ANIMS.push(rowTwoOpacity, fxOpacity, exOpacity);
+function drawRowTwo() {
+    const a = rowTwoOpacity.value;
+    if (a < 0.01) return;
+    drawEnergyPlot(a);
+    drawForcePlot(a);
+    drawPotentialPlot(a);
+}
+// the potential-energy parabola, on its own slide
+function drawPotentialStage() {
+    if (trailerActive || exOpacity.value < 0.01) return;
+    drawPotentialPlot(exOpacity.value);
+}
+// the same plot, on its own slides
+function drawForceStage() {
+    if (trailerActive || fxOpacity.value < 0.01) return;
+    drawForcePlot(fxOpacity.value);
+}
+
 const oppositionOpacity = Anim(0);
-ALL_ANIMS.push(oppositionOpacity);
+const balanceOpacity = Anim(0);
+ALL_ANIMS.push(oppositionOpacity, balanceOpacity);
+
+// The two forces that define equilibrium, drawn on the mass itself: gravity
+// down, the spring's pull up, deliberately the same length so "exactly
+// balances" is something you can see rather than something you're told.
+const C_GRAV = '#7c3aed', C_SPRING = '#0d9488';
+function drawBalanceArrows(alpha) {
+    if (alpha < 0.01) return;
+    const yMass = toPx(currentDisplacement());
+    const ax = springX.value + 46;   // clear of the coil, inside 'equilibrium'
+    const len = 58;
+    drawArrowV(ax, yMass, yMass - len, C_SPRING, 'spring force', alpha);
+    drawArrowV(ax, yMass, yMass + len, C_GRAV, 'gravity', alpha);
+}
 
 // ── Main render loop ────────────────────────────────────────────────
 function frame(now) {
     const dt = Math.min(0.05, (now - lastFrame) / 1000);
     lastFrame = now;
     if (!dragging) simTime += dt;
+    uiTime += dt;
+    if (steps[step].dragLoop) {
+        const dl = steps[step].dragLoop;
+        const period = dl.period || 1.3, pause = dl.pause || 0.5;   // descend, hold, then teleport back to the top
+        const cyc = uiTime % (period + pause);
+        const t = Math.min(1, cyc / period);   // 0 -> 1, then holds at 1 through the pause
+        dragging = true; handHeld = false; released = false;
+        dragY = dl.from + (dl.to - dl.from) * t;
+    }
+    if (steps[step].sineLoop) {
+        const sl = steps[step].sineLoop;
+        dragging = true; handHeld = false; released = false;
+        dragY = sl.amp * Math.sin(2 * Math.PI * uiTime / (sl.period || 3));
+    }
+    if (steps[step].phaseLoop) {
+        // up-and-down for one full cycle, rotate open, one full cycle as a
+        // circle, rotate closed, repeat — segment lengths tied to the real
+        // oscillation period so "one cycle" always means one cycle
+        const pl = steps[step].phaseLoop;
+        const T = 2 * Math.PI / OMEGA;
+        const rot = pl.rotateDur || 1;
+        const cyc = T + rot + T + rot;
+        const t = uiTime % cyc;
+        let v;
+        if (t < T) v = 0;
+        else if (t < T + rot) v = (t - T) / rot;
+        else if (t < 2 * T + rot) v = 1;
+        else v = 1 - (t - (2 * T + rot)) / rot;
+        phaseOpen.value = v; phaseOpen.target = v;
+    }
+    if (holdGlide !== null) {
+        dragY += (holdGlide - dragY) * Math.min(1, dt / 0.32);
+        if (Math.abs(holdGlide - dragY) < 0.002) { dragY = holdGlide; holdGlide = null; }
+    }
+    dispVecX.target = steps[step].labelPhasorDisp ? phaseCircleCenterX() : (springX.value + 55);
     ALL_ANIMS.forEach(a => a.update(dt));
 
     ctx.clearRect(0, 0, W, H);
 
     const s = steps[step];
-    drawSpringScene(s.showEquilibrium, s.showDisplacementArrow);
+    drawSpringScene(s.showEquilibrium, s.showDisplacementArrow, s.hideEquilibriumLabel);
+    if (s.pullLoop) drawConstantForceArrow();
     drawOppositionArrows(oppositionOpacity.value);
+    drawBalanceArrows(balanceOpacity.value);
     drawTrailerArrows();
+    drawTrailerKey(rowTwoOpacity.value);
     if (phaseOpacity.value > 0.01) drawPhaseCircle(phaseOpacity.value);
     if (graphOpacity.value > 0.01) drawGraph();
     drawAlignmentGuide();
+    drawRowTwo();
+    drawForceStage();
+    drawPotentialStage();
+
+    // a drag can satisfy an action without any discrete event to hang a
+    // re-render on, so watch the gate itself and redraw the panel when it flips
+    const act = steps[step].action;
+    if (act) {
+        const done = !!act.done();
+        if (done !== lastActionDone) { lastActionDone = done; renderTourPanel(); }
+    }
 
     requestAnimationFrame(frame);
 }
@@ -700,6 +1318,28 @@ const TAU = Math.PI * 2;
 
 // Beat 1 — what happens after you let go. Drawn as spring-and-mass diagrams
 // rather than traces, so the sine shape is NOT leaked before beat 3 asks for it.
+// Pull the mass below equilibrium and ask which way the spring then pushes it:
+// up (a restoring force), down (further out), or not at all.
+function picSpringForce(pos, dir) {
+    const x = 60, eq = PIC_MID;
+    const y = pos === 'below' ? 50 : pos === 'above' ? 14 : eq;
+    const spring = '<path d="M' + x + ' 4 l0 4" stroke="' + C_MUTED + '" stroke-width="2"/>';
+    let s = spring + picZeroLine(eq) + picMass(x, y);
+    if (dir === 'up')   s += picArrow(x + 16, y - 4, y - 22, C_FORCE);
+    if (dir === 'down') s += picArrow(x + 16, y + 4, y + 22, C_FORCE);
+    return svgFrame(s);
+}
+// How the force changes when you pull the weight twice as far out. The near
+// mass is the original pull, the far one is the doubled pull.
+function picForceGrows(kind) {
+    const eq = PIC_MID, near = 40, far = 56;
+    const arrow = { bigger: 26, same: 13, smaller: 7 }[kind];
+    let s = picZeroLine(eq);
+    s += picMass(34, near) + picArrow(34 + 14, near - 4, near - 4 - 13, C_FORCE);
+    s += picMass(86, far)  + picArrow(86 + 14, far - 4, far - 4 - arrow, C_FORCE);
+    return svgFrame(s);
+}
+
 function picAfterRelease(kind) {
     const x = 60, top = 10, eq = PIC_MID, low = 52;
     const spring = '<path d="M' + x + ' 4 l0 4" stroke="' + C_MUTED + '" stroke-width="2"/>';
@@ -720,27 +1360,11 @@ function picShape(kind) {
     const axis = picZeroLine(PIC_MID);
     if (kind === 'line') { const f = u => 1 - 2 * u; return svgFrame(axis + picTrace(f, C_DISP) + dots(f)); }
     if (kind === 'zigzag') {
-        const f = u => { const p = (u * 2) % 1; return p < 0.5 ? 1 - 4 * p : -1 + 4 * (p - 0.5); };
+        const f = u => u < 0.5 ? 1 - 4 * u : -1 + 4 * (u - 0.5);
         return svgFrame(axis + picTrace(f, C_DISP) + dots(f));
     }
     const f = u => Math.cos(TAU * u);
     return svgFrame(axis + picTrace(f, C_DISP) + dots(f));
-}
-
-// Beat 4 — how the spinning tip's height compares with the mass's height,
-// shown as the two heights plotted together over time.
-function picInStep(kind) {
-    const mass = u => Math.cos(TAU * u);
-    const axis = picZeroLine(PIC_MID);
-    if (kind === 'same') {
-        return svgFrame(axis + picTrace(mass, C_MUTED, 6) + picTrace(mass, C_DISP, 2.5));
-    }
-    if (kind === 'offset') {
-        return svgFrame(axis + picTrace(u => mass(u) * 0.75 + 0.85, C_MUTED, 3, 18) +
-            picTrace(u => mass(u) * 0.75 - 0.35, C_DISP, 2.5, 18));
-    }
-    return svgFrame(axis + picTrace(u => Math.cos(TAU * u * 1.45), C_MUTED, 3) +
-        picTrace(mass, C_DISP, 2.5));
 }
 
 // Beat 5 — where in the cycle the mass moves fastest, marked on its own trace.
@@ -759,12 +1383,12 @@ function picFastest(kind) {
 function picPush(kind) {
     const xs = [26, 60, 94], ys = [12, PIC_MID, 52];
     let s = picZeroLine(PIC_MID);
-    if (kind === 'atEquilibrium') s += picArrow(xs[1] + 13, PIC_MID - 12, PIC_MID + 14, C_ACC);
+    if (kind === 'atEquilibrium') s += picArrow(xs[1] + 13, PIC_MID - 12, PIC_MID + 14, C_FORCE);
     if (kind === 'atExtremes') {
-        s += picArrow(xs[0] + 13, ys[0], ys[0] + 20, C_ACC);
-        s += picArrow(xs[2] + 13, ys[2], ys[2] - 20, C_ACC);
+        s += picArrow(xs[0] + 13, ys[0], ys[0] + 20, C_FORCE);
+        s += picArrow(xs[2] + 13, ys[2], ys[2] - 20, C_FORCE);
     }
-    if (kind === 'uniform') xs.forEach((x, i) => { s += picArrow(x + 13, ys[i] - 8, ys[i] + 10, C_ACC); });
+    if (kind === 'uniform') xs.forEach((x, i) => { s += picArrow(x + 13, ys[i] - 8, ys[i] + 10, C_FORCE); });
     xs.forEach((x, i) => { s += picMass(x, ys[i]); });
     return svgFrame(s);
 }
@@ -782,6 +1406,14 @@ function picPush(kind) {
 const FRAME_SPRING = { spring: 0.5,  graph: 0, phase: 0, dim: 1,   zoom: 1.25 };
 const FRAME_GRAPH  = { spring: 0.16, graph: 1, phase: 0, dim: 1,   zoom: 1 };
 const FRAME_PHASE  = { spring: 0.10, graph: 1, phase: 1, dim: 0.4, zoom: 1 };
+// the whole finished picture at once: top row (spring, phasor, curves) pulled
+// up and scaled down so the second row (energy, force-vs-displacement) fits
+// spring on the left, the force-vs-displacement plot filling the right
+const FRAME_FORCE  = { spring: 0.16, graph: 0, phase: 0, dim: 1, zoom: 1, fx: true };
+const FRAME_ENERGY = { spring: 0.16, graph: 0, phase: 0, dim: 1, zoom: 1, ex: true };
+// dim stays at 1 here: the graph is a co-star of the finished picture, not
+// backdrop for the phase circle the way it is on the FRAME_PHASE slides
+const FRAME_TRAILER = { spring: 0.07, graph: 1, phase: 1, dim: 1, zoom: 0.68, twoRow: true };
 
 // Slides before the graph exists must not tear down a sim the learner has
 // already built — stepping backwards should re-frame, not reset.
@@ -796,15 +1428,49 @@ function restScene() {
 // learner has not built, so it owns tearing that state back down again.
 function showTrailer() {
     trailerActive = true;
+    rowTwoOpacity.target = 1;
     dragEnabled = false;
     dragging = false;
-    y0 = 1.2; tRelease = simTime; released = true;
+    // if the learner already pulled the mass themselves on the previous slide,
+    // the finished picture carries on from their own motion rather than a canned one
+    if (!released) { y0 = 1.2; tRelease = simTime; released = true; }
     graphStartT = simTime;
     activeQuantity = 'disp';
     Object.keys(layers).forEach(q => { layers[q].points = []; layers[q].revealed = true; });
 }
+// Freeze the mass a fixed distance below equilibrium. `dragging` is what the
+// sim already uses for "held by hand", and it also pauses the clock, so the
+// picture stays still while a slide talks about it.
+function holdAt(disp, opts) {
+    dragEnabled = false;
+    // where the mass appears right now, before `dragging` changes the answer
+    const from = currentDisplacement();
+    dragging = true;
+    handHeld = false;
+    released = false;
+    // `glide` walks the mass there instead of teleporting it, so the slide that
+    // defines displacement shows the displacement being made
+    if (opts && opts.glide) { dragY = from; holdGlide = disp; }
+    else { holdGlide = null; dragY = disp; }
+}
+// Hand the mass to the learner without letting go of the clock: it is theirs
+// to move, but it stays where they leave it.
+function poseByHand(opts) {
+    const keep = opts && opts.keepPosition;
+    const from = currentDisplacement();
+    holdGlide = null;
+    dragging = true;      // freezes the clock, as on any posed slide
+    handHeld = false;
+    released = false;
+    dragEnabled = true;
+    poseMode = true;
+    dragY = keep ? from : 0;
+}
+function holdBelow(opts) { holdAt(0.9, opts); }
+function holdAbove(opts) { holdAt(-0.9, opts); }
 function clearTrailer() {
     trailerActive = false;
+    rowTwoOpacity.target = 0;
     released = false; dragging = false; y0 = 0;
     graphStartT = null;
     activeQuantity = 'disp';
@@ -814,184 +1480,196 @@ function clearTrailer() {
 const STEPS = [
     /* ---------- what we are building ---------- */
     {
+        id: 'intro-pull',
+        title: 'Ah, the humble spring',
+        body: 'Go ahead and give it a tug.',
+        showEquilibrium: false, showDisplacementArrow: false, framing: FRAME_SPRING,
+        action: { hint: 'Drag the mass and release', done: () => released },
+        autoAdvance: true,
+        onEnter() { restScene(); dragEnabled = true; }
+    },
+    {
         id: 'trailer',
-        title: 'Here is the finished picture.',
-        body: 'A spring, a spinning vector, three curves, one motion. Every stable thing you disturb — a tide, a pendulum, an atom in a solid — moves like this.',
-        showEquilibrium: false, showDisplacementArrow: false, framing: FRAME_PHASE,
+        title: 'This is how a physicist sees a spring.',
+        body: 'I bet you thought a spring was simple, didn\'t you? But springs contain <i>loads</i> of great physics: a whole intricate clockwork of forces, vectors, and energy.<br><br>Throughout this lesson, we\'ll gradually build up the full picture, starting with some simple definitions...',
+        showEquilibrium: false, showDisplacementArrow: false, framing: FRAME_TRAILER,
+        noLegend: true,
         onEnter: showTrailer
     },
 
     /* ---------- the object, at rest ---------- */
     {
         id: 'rest',
-        title: 'A mass hanging on a spring.',
-        body: 'Nothing is moving.',
-        showEquilibrium: true, showDisplacementArrow: false, framing: FRAME_SPRING,
-        onEnter: restScene
-    },
-    {
-        id: 'rest-x',
-        title: 'This is equilibrium.',
-        body: 'The spring\'s pull up and the weight down cancel exactly here.',
-        showEquilibrium: true, showDisplacementArrow: false, framing: FRAME_SPRING,
+        title: 'Equilibrium.',
+        body: 'There is one position where the gravitational force on the weight exactly balances the force from the spring. This is the one point where the mass can remain stationary.<br><br>This is called the <b>equilibrium</b> position.',
+        showEquilibrium: true, showDisplacementArrow: false, showBalanceArrows: true,
+        framing: FRAME_SPRING,
         onEnter: restScene
     },
 
     /* ---------- predict the release ---------- */
     {
-        id: 'release-q',
-        title: 'Pull it down and let go.',
-        showEquilibrium: true, showDisplacementArrow: false, framing: FRAME_SPRING,
-        question: {
-            prompt: 'What does it do?',
-            options: [
-                { pic: picAfterRelease('stay'), caption: 'Stays where you left it',
-                  feedback: 'Letting go doesn\'t switch the spring off. Stretched further than its balance point, it still pulls up.' },
-                { pic: picAfterRelease('settle'), caption: 'Rises to equilibrium and stops',
-                  feedback: 'It reaches equilibrium at full speed. Nothing stops it there.' },
-                { pic: picAfterRelease('swing'), caption: 'Rises past equilibrium, then back down, over and over' }
-            ],
-            correct: 2
+        id: 'disp-def',
+        title: 'Displacement.',
+        body: 'The vector from the equilibrium to the weight\'s current position is called the <b>displacement</b>. In some contexts it is represented with the symbol <i class="m">x</i>, <i class="m">y</i>, or <i class="m">d</i>. We will use <i class="m">x</i> in this lesson.<br><br>Displacement is positive when the weight is above equilibrium, and negative when the weight is below equilibrium.',
+        showEquilibrium: true, showDisplacementArrow: true, framing: FRAME_SPRING,
+        // held statically below equilibrium: nothing is moving yet, this slide
+        // is only naming the gap the orange arrow measures
+        action: {
+            hint: 'Drag the weight to a displacement of 0.8',
+            done: () => Math.abs(-currentDisplacement() - 0.8) < 0.05
         },
-        onEnter: restScene
+        onEnter() { restScene(); poseByHand(); }
     },
     {
-        id: 'release-x',
-        title: 'It overshoots.',
-        body: 'The spring pulls it back to equilibrium. Its own motion carries it straight past.',
-        showEquilibrium: true, showDisplacementArrow: false, framing: FRAME_SPRING,
-        onEnter: restScene
+        id: 'fx-intro',
+        title: 'Restoring force.',
+        body: 'When the mass is displaced from equilibrium, it feels a net <b>restoring force</b> pushing it back towards equilibrium.',
+        showEquilibrium: true, showDisplacementArrow: true, showForceArrow: true,
+        hideEquilibriumLabel: true,
+        framing: FRAME_SPRING,
+        action: {
+            hint: 'Drag the weight until it has a restoring force of 0.4 N',
+            done: () => Math.abs(Math.abs(restoringForce()) - 0.4) < 0.025
+        },
+        onEnter() { restScene(); poseByHand({ keepPosition: true }); fxShow(); }
+    },
+    {
+        id: 'fx-further-q',
+        title: 'Double the displacement.',
+        showEquilibrium: true, showDisplacementArrow: true, showForceArrow: false,
+        pullLoop: true,
+        dragLoop: { from: 0.8, to: 1.6 },
+        framing: FRAME_SPRING,
+        question: {
+            prompt: 'If displacement is doubled from<span class="eq-block">x = −0.8</span>to<span class="eq-block">x = −1.6</span>how do you think the restoring force will change?',
+            options: [
+                { pic: picForceGrows('bigger'), caption: 'It will double from 0.4 N to 0.8 N.' },
+                { pic: picForceGrows('smaller'), caption: 'It will halve from 0.8 N to 0.4 N.',
+                  feedback: 'That would make a spring easier to stretch the further you pulled it.' },
+                { pic: picForceGrows('same'), caption: 'It will stay the same at 0.4 N.',
+                  feedback: 'Stretch a spring further and it fights back harder — that is what stretching one feels like.' }
+            ],
+            correct: 0
+        },
+        onEnter() { restScene(); fxShow(); }
+    },
+    {
+        id: 'fx-line',
+        title: "Hooke's Law",
+        body: 'Twice the displacement, twice the force; this is the essence of Hooke\'s Law — which states that the restoring force is directly proportional to the displacement from equilibrium.<span class="eq-block">F = −kx</span>This fact was discovered by one of the 17th Century\'s greatest polymaths — Robert Hooke — who also incidentally had a bitter feud with Isaac Newton.',
+        showEquilibrium: true, showDisplacementArrow: true, showForceArrow: true,
+        sineLoop: { amp: 1.5, period: 3 },
+        framing: FRAME_FORCE,
+        onEnter() { restScene(); y0 = 1.5; fxShow({ line: true, live: true }); }
+    },
+    {
+        id: 'energy-derive',
+        title: 'Energy stored in the spring.',
+        body: 'Energy is force integrated over distance, and Hooke\'s Law tells us the force.<span class="eq-block">E = ∫F dx&emsp;&emsp;F = −kx</span>',
+        showEquilibrium: true, showDisplacementArrow: true, showForceArrow: false,
+        sineLoop: { amp: 1.5, period: 3 },
+        framing: FRAME_ENERGY,
+        onEnter() { restScene(); y0 = 1.5; }
+    },
+    {
+        id: 'energy-q',
+        title: 'Do the integral.',
+        showEquilibrium: true, showDisplacementArrow: true, showForceArrow: false,
+        sineLoop: { amp: 1.5, period: 3 },
+        framing: FRAME_ENERGY,
+        question: {
+            prompt: 'Substitute F = −kx into E = ∫F dx. Which formula gives the energy stored in the spring?',
+            options: [
+                { caption: 'E = kx',
+                  feedback: 'That is linear in x — but the force itself is already linear in x, and energy is the area swept out as the force builds, not the force alone.' },
+                { caption: 'E = ½kx²' },
+                { caption: 'E = kx²',
+                  feedback: 'Close — but integrating x gives ½x², not x². This is double the true energy.' }
+            ],
+            correct: 1
+        },
+        onEnter() { restScene(); y0 = 1.5; }
     },
 
     /* ---------- do it ---------- */
-    {
-        id: 'pull',
-        title: 'Try it yourself.',
-        body: 'Drag the mass away from equilibrium and let go.',
-        // the orange arrow is held back until the slide that names it
-        showEquilibrium: true, showDisplacementArrow: false, framing: FRAME_SPRING,
-        action: { hint: 'Drag the mass and release', done: () => released },
-        onEnter() { dragEnabled = true; }
-    },
-    {
-        id: 'pull-x',
-        title: 'It never settles.',
-        body: 'There is no friction in this model, so it swings forever.',
-        showEquilibrium: true, showDisplacementArrow: false, framing: FRAME_SPRING,
-        onEnter() { dragEnabled = true; ensureMoving(); }
-    },
-    {
-        id: 'disp-intro',
-        title: 'Displacement.',
-        body: 'The orange arrow is <i>x</i>: how far the mass is from equilibrium right now. Down counts as positive.',
-        showEquilibrium: true, showDisplacementArrow: true, framing: FRAME_SPRING,
-        onEnter() { dragEnabled = false; ensureMoving(); }
-    },
-
     /* ---------- build the displacement trace ---------- */
     {
         id: 'shape-q',
-        title: 'Plot it against time.',
+        title: 'Plotting displacement vs time.',
         showEquilibrium: false, showDisplacementArrow: true, framing: FRAME_GRAPH,
         question: {
-            prompt: 'What shape will the displacement trace out?',
+            prompt: 'As the mass bounces up and down, what kind of curve do you think it traces?',
             options: [
-                { pic: picShape('line'), caption: 'A straight sloping line',
-                  feedback: 'That would mean the displacement grows one way forever. It turns around twice a cycle.' },
                 { pic: picShape('zigzag'), caption: 'A zigzag with sharp corners',
                   feedback: 'A corner is an instant reversal. The mass stops dead before it turns, so the trace rounds off.' },
                 { pic: picShape('wave'), caption: 'A smooth rounded wave' }
             ],
-            correct: 2
+            correct: 1
         },
         onEnter() { dragEnabled = false; enterGraphMode('disp'); }
     },
     {
         id: 'mark-disp',
-        title: 'Prove it yourself.',
+        title: 'Capture the displacement cycle',
         body: 'Click the moving mass. Each click drops a dot at the current time and displacement.',
         showEquilibrium: false, showDisplacementArrow: true, framing: FRAME_GRAPH,
         mark: true,
         action: { hint: 'Click the mass, spread through the swing', need: MARKS_NEEDED,
                   count: () => layers.disp.points.length,
                   done: () => layers.disp.points.length >= MARKS_NEEDED },
-        onEnter() { dragEnabled = false; enterGraphMode('disp'); }
+        onEnter() { dragEnabled = false; enterGraphMode('disp'); layers.disp.revealed = false; }
     },
     {
         id: 'disp-x',
-        title: 'Your dots lie on a sine wave.',
-        body: 'Not a vague "wave" — one specific curve, traced exactly.',
+        title: 'The sine curve',
+        body: 'The specific curve that the displacement follows is the <b>sine curve</b>.<span class="eq-block"><i class="m">x</i> = <i class="m">A</i> sin(<i class="m">ω</i><i class="m">t</i>)</span><i class="m">A</i> is the <b>amplitude</b>, the maximum displacement. <i class="m">ω</i> is the <b>angular velocity</b>, how fast the spring oscillates.',
         showEquilibrium: false, showDisplacementArrow: true, framing: FRAME_GRAPH,
-        onEnter() { enterGraphMode('disp'); layers.disp.revealed = true; }
+        sineSliders: true,
+        onEnter() { enterGraphMode('disp'); layers.disp.revealed = true; },
+        onExit() { OMEGA = DEFAULT_OMEGA; y0 = DEFAULT_Y0; }
     },
-    {
-        id: 'disp-x2',
-        title: 'One quantity, two pictures.',
-        body: 'The arrow on the spring and the arrow on the graph are always the same length. They share a zero.',
-        showEquilibrium: false, showDisplacementArrow: true, framing: FRAME_GRAPH,
-        onEnter() { enterGraphMode('disp'); layers.disp.revealed = true; }
-    },
-
     /* ---------- where the sine comes from ---------- */
     {
         id: 'circle-intro',
         title: 'Sine comes from circles.',
-        body: 'So here is a vector spinning at a constant rate. No spring involved.',
-        showEquilibrium: false, showDisplacementArrow: true, framing: FRAME_PHASE,
-        onEnter() { enterGraphMode('disp'); layers.disp.revealed = true; }
-    },
-    {
-        id: 'circle-q',
-        title: 'Watch the spinning tip and the mass.',
-        showEquilibrium: false, showDisplacementArrow: true, framing: FRAME_PHASE,
-        question: {
-            prompt: 'Plot both heights over time — tip in grey, mass in orange. What do you get?',
-            options: [
-                { pic: picInStep('offset'), caption: 'The same trace, grey sitting above orange',
-                  feedback: 'As the mass passes equilibrium the tip is level with the circle\'s centre. They meet.' },
-                { pic: picInStep('drift'), caption: 'Different periods, drifting out of step',
-                  feedback: 'At the mass\'s lowest point the tip is at the bottom of the circle — the same instant.' },
-                { pic: picInStep('same'), caption: 'Exactly the same trace, on top of each other' }
-            ],
-            correct: 2
-        },
-        onEnter() { enterGraphMode('disp'); layers.disp.revealed = true; }
-    },
-    {
-        id: 'circle-x',
-        title: 'The spring is the shadow of a circle.',
-        body: 'It isn\'t imitating one. The height of a point going round at a steady rate <i>is</i> a sine wave.',
-        showEquilibrium: false, showDisplacementArrow: true, framing: FRAME_PHASE,
-        onEnter() { enterGraphMode('disp'); layers.disp.revealed = true; }
-    },
-    {
-        id: 'circle-x2',
-        title: 'The spin is steady. The shadow is not.',
-        body: 'Height alone races through the middle and stalls at the ends — exactly what the mass does.',
-        showEquilibrium: false, showDisplacementArrow: true, framing: FRAME_PHASE,
-        onEnter() { enterGraphMode('disp'); layers.disp.revealed = true; }
+        body: 'Watch the displacement arrow swing round to face you. Its up-and-down was a circle all along, seen edge-on.',
+        showEquilibrium: false, showDisplacementArrow: false, framing: FRAME_PHASE,
+        // continuously rotates open/closed: up-and-down -> circle -> up-and-down again
+        phaseLoop: { rotateDur: 2.5 }, labelPhasorDisp: true,
+        onEnter() { enterGraphMode('disp'); layers.disp.revealed = true; phaseOpen.value = 0; }
     },
 
     /* ---------- velocity ---------- */
     {
         id: 'vel-intro',
         title: 'Now velocity.',
-        body: 'How fast the mass is moving at each instant. Your displacement curve stays on, faded, to compare against.',
-        showEquilibrium: false, showDisplacementArrow: true, framing: FRAME_GRAPH,
-        onEnter() { enterGraphMode('vel'); }
-    },
-    {
-        id: 'vel-q',
-        title: 'Before you plot it.',
-        showEquilibrium: false, showDisplacementArrow: true, framing: FRAME_GRAPH,
+        showEquilibrium: false, showDisplacementArrow: true, showVelocityArrow: true, framing: FRAME_GRAPH,
         question: {
-            prompt: 'Where in the cycle is the mass moving fastest?',
+            prompt: "Let's add velocity to our plot. When is the mass moving fastest?",
             options: [
                 { pic: picFastest('ends'), caption: 'At the peaks and troughs',
                   feedback: 'To reverse direction it must pass through zero speed. Furthest out is the <i>slowest</i> point.' },
                 { pic: picFastest('everywhere'), caption: 'The same speed everywhere',
                   feedback: 'A constant speed can never turn around.' },
                 { pic: picFastest('middle'), caption: 'Where it crosses equilibrium' }
+            ],
+            correct: 2
+        },
+        onEnter() { enterGraphMode('vel'); }
+    },
+    {
+        id: 'vel-zero-q',
+        title: 'Now the zeros.',
+        showEquilibrium: false, showDisplacementArrow: true, framing: FRAME_GRAPH,
+        question: {
+            prompt: 'When does the velocity reach zero?',
+            options: [
+                { pic: picFastest('middle'), caption: 'Where it crosses equilibrium',
+                  feedback: 'That is the fastest point, not the slowest — it has maximum speed passing through the middle.' },
+                { pic: picFastest('everywhere'), caption: 'Never — it stays moving',
+                  feedback: 'It must stop for an instant to reverse direction.' },
+                { pic: picFastest('ends'), caption: 'At the peaks and troughs' }
             ],
             correct: 2
         },
@@ -1015,22 +1693,7 @@ const STEPS = [
         showEquilibrium: false, showDisplacementArrow: true, framing: FRAME_GRAPH,
         onEnter() { enterGraphMode('vel'); layers.vel.revealed = true; }
     },
-    {
-        id: 'vel-x2',
-        title: 'Fastest in the middle, motionless at the ends.',
-        body: 'Being far from equilibrium and moving fast are opposite ends of the cycle.',
-        showEquilibrium: false, showDisplacementArrow: true, framing: FRAME_GRAPH,
-        onEnter() { enterGraphMode('vel'); layers.vel.revealed = true; }
-    },
-
     /* ---------- acceleration ---------- */
-    {
-        id: 'acc-intro',
-        title: 'One more: acceleration.',
-        body: 'Not speed. How hard the mass is being pushed, and which way.',
-        showEquilibrium: false, showDisplacementArrow: true, framing: FRAME_GRAPH,
-        onEnter() { enterGraphMode('acc'); }
-    },
     {
         id: 'acc-q',
         title: 'The mass at the top, at equilibrium, at the bottom.',
@@ -1059,47 +1722,7 @@ const STEPS = [
                   done: () => layers.acc.points.length >= MARKS_NEEDED },
         onEnter() { enterGraphMode('acc'); }
     },
-    {
-        id: 'acc-x',
-        title: 'Zero at equilibrium, biggest at the extremes.',
-        body: 'The opposite of the velocity curve you just built.',
-        showEquilibrium: false, showDisplacementArrow: true, framing: FRAME_GRAPH,
-        onEnter() { enterGraphMode('acc'); layers.acc.revealed = true; }
-    },
-    {
-        id: 'acc-x2',
-        title: 'Compare it with the displacement curve.',
-        body: 'Same shape, same period — flipped upside down.',
-        showEquilibrium: false, showDisplacementArrow: true, framing: FRAME_GRAPH,
-        onEnter() { enterGraphMode('acc'); layers.acc.revealed = true; }
-    },
-
     /* ---------- the deduction ---------- */
-    {
-        id: 'deduce-q',
-        title: 'So write it down.',
-        showEquilibrium: false, showDisplacementArrow: true, framing: FRAME_GRAPH,
-        question: {
-            prompt: 'Which relation between acceleration <i>a</i> and displacement <i>x</i> does that state?',
-            options: [
-                { caption: '<i>a</i> = ω²<i>x</i>',
-                  feedback: 'Right size, wrong side. Without the minus the push drives the mass further out every instant.' },
-                { caption: '<i>a</i> = −ω<i>v</i>',
-                  feedback: 'Velocity peaks where acceleration is zero. The curve <i>a</i> mirrors is the displacement one.' },
-                { caption: '<i>a</i> = −ω²<i>x</i>' }
-            ],
-            correct: 2
-        },
-        onEnter() { enterGraphMode('acc'); layers.acc.revealed = true; }
-    },
-    {
-        id: 'deduce-x',
-        title: 'Acceleration always points back at equilibrium.',
-        body: 'The further out it is, the harder it is pulled home. Watch the two arrows on the mass.',
-        showEquilibrium: false, showDisplacementArrow: true, framing: FRAME_GRAPH,
-        opposition: true,
-        onEnter() { enterGraphMode('acc'); layers.acc.revealed = true; }
-    },
     {
         id: 'close',
         title: 'That relation <i>is</i> the definition.',
@@ -1111,15 +1734,15 @@ const STEPS = [
 ];
 
 const ORDER = [
-    'trailer',
-    'rest', 'rest-x',
-    'release-q', 'release-x',
-    'pull', 'pull-x', 'disp-intro',
-    'shape-q', 'mark-disp', 'disp-x', 'disp-x2',
-    'circle-intro', 'circle-q', 'circle-x', 'circle-x2',
-    'vel-intro', 'vel-q', 'mark-vel', 'vel-x', 'vel-x2',
-    'acc-intro', 'acc-q', 'mark-acc', 'acc-x', 'acc-x2',
-    'deduce-q', 'deduce-x', 'close'
+    'intro-pull', 'trailer',
+    'rest', 'disp-def',
+    'fx-intro', 'fx-further-q', 'fx-line',
+    'energy-derive', 'energy-q',
+    'shape-q', 'mark-disp', 'disp-x',
+    'circle-intro',
+    'vel-intro', 'vel-zero-q', 'mark-vel', 'vel-x',
+    'acc-q', 'mark-acc',
+    'close'
 ];
 const steps = ORDER.map(id => {
     const s = STEPS.find(x => x.id === id);
@@ -1130,7 +1753,7 @@ const N_STEPS = steps.length;
 steps.forEach((s, i) => { s.label = 'Step ' + (i + 1) + ' of ' + N_STEPS; });
 
 // A slide reached backwards has to rebuild whatever scene it assumes. Every
-// slide from 'pull-x' on assumes the mass is already swinging.
+// slide from 'shape-q' on assumes the mass is already swinging.
 function ensureMoving() {
     if (released || dragging) return;
     y0 = 1.2; tRelease = simTime; released = true;
@@ -1150,8 +1773,16 @@ function applyFraming(instant) {
     phaseOpacity.target = f.phase;
     graphDim.target = f.dim;
     zoom.target = f.zoom;
+    phaseOpen.target = 1;
+    fxOpacity.target = f.fx ? 1 : 0;
+    exOpacity.target = f.ex ? 1 : 0;
+    rowShift.target = f.twoRow ? Math.max(0, baseRestY() - H * 0.30) : 0;
     // the a-vs-x arrows are the payoff of the deduction, and nothing earlier
     oppositionOpacity.target = s.opposition ? 1 : 0;
+    balanceOpacity.target = s.showBalanceArrows ? 1 : 0;
+    dispArrow.target = s.showDisplacementArrow ? 1 : 0;
+    forceArrow.target = s.showForceArrow ? 1 : 0;
+    velArrow.target = s.showVelocityArrow ? 1 : 0;
     if (instant) ALL_ANIMS.forEach(a => a.snap());
 }
 
@@ -1212,6 +1843,25 @@ function renderTray() {
         '</div>';
 }
 
+function renderSineSliders() {
+    return '<div class="ctl-slider"><div class="row"><span><i class="m">A</i></span>' +
+        '<span class="val" id="ampVal">' + y0.toFixed(2) + '</span></div>' +
+        '<input type="range" min="0.4" max="2" step="0.05" value="' + y0 +
+        '" oninput="setAmplitude(this.value)"></div>' +
+        '<div class="ctl-slider"><div class="row"><span><i class="m">ω</i></span>' +
+        '<span class="val" id="omegaVal">' + OMEGA.toFixed(2) + '</span></div>' +
+        '<input type="range" min="0" max="3.2" step="0.05" value="' + OMEGA +
+        '" oninput="setOmega(this.value)"></div>';
+}
+window.setAmplitude = function (v) {
+    y0 = parseFloat(v);
+    document.getElementById('ampVal').textContent = y0.toFixed(2);
+};
+window.setOmega = function (v) {
+    OMEGA = parseFloat(v);
+    document.getElementById('omegaVal').textContent = OMEGA.toFixed(2);
+};
+
 function renderTourPanel() {
     const s = steps[step];
     const b = blocked();
@@ -1220,10 +1870,11 @@ function renderTourPanel() {
     // Every Continue replaces the whole panel body: a new title and a new
     // block of text, never text appended below text already read.
     let html = '<h2>' + s.title + '</h2>' + (s.body ? '<p>' + s.body + '</p>' : '');
+    if (s.sineSliders) html += renderSineSliders();
     if (s.question) html += renderQuestion(s.question, isAnswered());
-    else html += renderLegend();
+    else if (!s.noLegend) html += renderLegend();
     if (b === 'a') html += '<p class="pick-hint">' + actionHint(s) + '</p>';
-    if (!b && !last) html += '<button class="nav-btn continue-btn" onclick="tourNext()">Continue</button>';
+    if (!b && !last) html += '<button class="nav-btn continue-btn" onclick="tourNext()">' + (s.continueLabel || 'Continue') + '</button>';
 
     tourPanel.innerHTML =
         '<div class="panel-head"><div class="head-row">' +
@@ -1240,8 +1891,13 @@ function renderTourPanel() {
 // change only — never on a re-render, which would stomp on whatever the
 // learner has done since arriving.
 function enterStep(i) {
+    if (steps[step] && steps[step].onExit) steps[step].onExit();
     step = Math.max(0, Math.min(N_STEPS - 1, i));
+    poseMode = false;                      // no slide's mode outlives it
     if (steps[step].onEnter) steps[step].onEnter();
+    if (decodeURIComponent((location.hash || '').slice(1)) !== ORDER[step]) {
+        history.replaceState(null, '', '#' + ORDER[step]);
+    }
     applyFraming(false);
     renderTourPanel();
 }
@@ -1280,12 +1936,29 @@ window.tourChoice = function (i) {
 // becomes satisfied, so the panel unlocks without waiting for a click.
 function checkGate() {
     const s = steps[step];
-    if (s.action) renderTourPanel();
+    if (!s.action) return;
+    renderTourPanel();
+    // a release that satisfies the action advances straight through — the
+    // learner just did the thing, no separate Continue click needed
+    if (s.autoAdvance && s.action.done()) setTimeout(() => { if (steps[step] === s) advance(); }, 400);
 }
 
-steps[0].onEnter();
+// A refresh should land you back on the slide you were reading, not at the
+// start of the tour. The slide id lives in the URL hash, so it also makes any
+// single slide linkable.
+function stepFromHash() {
+    const id = decodeURIComponent((location.hash || '').replace(/^#/, ''));
+    const i = ORDER.indexOf(id);
+    return i < 0 ? 0 : i;
+}
+window.addEventListener('hashchange', () => {
+    const i = stepFromHash();
+    if (i !== step) enterStep(i);
+});
+
 resize();
-renderTourPanel();
+enterStep(stepFromHash());
+ALL_ANIMS.forEach(a => a.snap());
 requestAnimationFrame(frame);
 </script>
 </body>

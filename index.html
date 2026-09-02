@@ -98,12 +98,21 @@
     margin: 0 0 14px;
   }
   .lede strong { color: var(--ink); font-weight: 700; }
+  .lede em { font-style: normal; color: var(--accent); }
   .byline {
     margin: 18px 0 0;
     font-size: 14.5px; color: var(--ink-mute);
     display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
   }
   .byline .dot { color: var(--line-2); }
+
+  /* ---- animated hero strip ----
+     Five live miniatures, one per demo, drawn on a single canvas. Colours are
+     pulled from the CSS variables above so it inverts with the theme. */
+  /* no frame, no panel — the miniatures float directly on the masthead */
+  .strip { margin: 0 0 34px; width: 100%; }
+  .strip canvas { display: block; width: 100%; height: 132px; }
+  @media (max-width: 640px) { .strip canvas { height: 108px; } }
 
   /* ---- sections ---- */
   section { padding: 36px 0 48px; }
@@ -125,7 +134,10 @@
   .card {
     position: relative;
     display: grid;
-    grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
+    /* thumbnails are 3:2 (960x640) — the aspect the sims actually compose into.
+       at a 440px column the image is 293px tall, and the image, not the text,
+       sets the card height, so nothing is ever cropped. */
+    grid-template-columns: minmax(0, 440px) minmax(0, 1fr);
     align-items: stretch;
     background: linear-gradient(180deg, var(--paper-2), var(--paper-3));
     border: 1px solid var(--line);
@@ -149,11 +161,26 @@
   }
 
   .thumb {
-    display: block; width: 100%; height: 100%; min-height: 180px;
-    background: var(--paper);
+    position: relative;
+    /* height:auto + align-self:center, NOT height:100% — stretching the thumb
+       to the text column's height clamps the image and crops it again. */
+    display: flex; align-items: center; width: 100%; height: auto;
+    align-self: center;
+    background: var(--paper-2);
     border-right: 1px solid var(--line);
   }
-  .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; transition: transform .35s ease; }
+  /* the demo screenshots are pale on white, so without an inner ring the
+     picture dissolves into the card. this gives it an edge to sit against. */
+  .thumb::after {
+    content: ""; position: absolute; inset: 0; z-index: 1;
+    box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.05);
+    pointer-events: none;
+  }
+  @media (prefers-color-scheme: dark) {
+    .thumb::after { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+  }
+  /* height:auto + the natural aspect = the whole frame, never a crop */
+  .thumb img { display: block; width: 100%; height: auto; transition: transform .35s ease; }
   .thumb svg { display: block; width: 100%; height: 100%; }
   /* motifs draw with currentColor + the accent, so they invert with the theme */
   .thumb { color: var(--ink-soft); }
@@ -166,34 +193,38 @@
   /* stretched link: the whole card is the hit target, but the <a> is still the
      only focusable, screen-reader-announced control */
   .card h3 a::after { content: ""; position: absolute; inset: 0; }
-  .card h3 a:hover { color: var(--accent); }
+  /* no colour change and no underline on hover — either one would swallow the
+     purple key word. the card lift and the accent hairline carry the affordance. */
+  /* the clickbait title carries the real topic inside it — that word is the
+     accent, so the card still says what it teaches at a glance */
+  .card h3 .key { color: var(--accent); }
   .card p.desc { margin: 0 0 14px; font-size: 15.5px; color: var(--ink-soft); }
-  /* one line on why the topic is worth an hour, sitting between title and bullets */
+  /* substack-style deck: one italic line under the title saying why the topic
+     is worth an hour. never a paragraph. */
   .card p.why {
-    margin: 0 0 14px; font-size: 15px; line-height: 1.5;
-    color: var(--ink-soft);
-    max-width: 62ch;
+    margin: 0 0 14px; font-size: 16px; line-height: 1.45;
+    font-style: italic;
+    color: var(--ink-mute);
+    max-width: 52ch;
   }
-  .card p.covers-label {
-    margin: 0 0 6px; font-size: 13px; color: var(--ink-mute);
-  }
-  /* concepts covered — short noun phrases, never sentences */
+  /* concepts covered — short noun phrases, never sentences. laid out as a
+     wrapping chip row rather than a stacked list: four 3-word phrases as four
+     full-width rows was most of the card's height and all of its emptiness. */
   .card ul.covers {
     list-style: none; margin: 0; padding: 0;
-    font-size: 15px; color: var(--ink-soft);
+    display: flex; flex-wrap: wrap; gap: 6px;
   }
   .card ul.covers li {
-    position: relative;
-    padding-left: 18px;
-    margin: 0 0 5px;
-    line-height: 1.45;
+    font-size: 13.5px; line-height: 1.35;
+    color: var(--ink-soft);
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 4px 11px;
+    white-space: nowrap;
   }
-  .card ul.covers li:last-child { margin-bottom: 0; }
-  .card ul.covers li::before {
-    content: "";
-    position: absolute; left: 2px; top: 0.62em;
-    width: 5px; height: 5px; border-radius: 50%;
-    background: var(--accent); opacity: 0.75;
+  @media (max-width: 420px) {
+    .card ul.covers li { white-space: normal; }
   }
   .subject {
     position: absolute; top: 12px; right: 12px;
@@ -212,7 +243,7 @@
   @media (max-width: 720px) {
     .card { grid-template-columns: 1fr; }
     .thumb {
-      height: 150px; min-height: 0;
+      height: auto;
       border-right: 0; border-bottom: 1px solid var(--line);
     }
     .card h3 { padding-right: 0; }
@@ -222,7 +253,6 @@
     .wrap { padding: 0 18px; }
     .masthead .wrap { padding-top: 34px; padding-bottom: 30px; }
     section { padding: 28px 0 36px; }
-    .thumb { height: 122px; }
   }
 </style>
 </head>
@@ -233,39 +263,39 @@
   <div class="wrap">
     <h1><em>Interactive</em> science lessons</h1>
     <p class="lede">
-      Each demo is a short sequence of
-      puzzles: commit to a prediction, the simulation adjudicates it, and a wrong answer
-      buys you the explanation you need.
+      Success in science comes from having the <em>right pictures in your
+      head</em>.<br>These lessons build scientific mental models through
+      <em>play</em> and <em>prediction</em>.
     </p>
     <p class="byline">
-      <span>Hamish Huggard</span>
+      <span>by Hamish Huggard</span>
     </p>
+  </div>
+  <!-- outside .wrap so the miniatures run the full width of the page -->
+  <div class="strip" aria-hidden="true">
+    <canvas id="strip"></canvas>
   </div>
 </header>
 
 <main>
 <section id="demos">
   <div class="wrap">
-    <div class="section-head">
-      <h2>The demos</h2>
-    </div>
-
     <ul class="grid">
       <!-- 1. SHM -->
       <li class="card">
         <div class="thumb">
-          <img src="demos/img/thumb-shm.png" alt="Phasor circle and displacement–time sine wave from the simple harmonic motion demo" loading="lazy" decoding="async">
+          <img src="demos/img/thumb-shm.png?v=3" alt="Phasor circle and displacement–time sine wave from the simple harmonic motion demo" loading="lazy" decoding="async">
         </div>
         <div class="card-body">
           <span class="subject">Physics</span>
-          <h3><a href="demos/shm-pendulum/">Simple harmonic motion</a></h3>
-          <p class="why">A single spring, studied closely, explains tides, atoms, planets, and what it means for something to be "stable".</p>
-          <p class="covers-label">This lesson covers:</p>
+          <h3><a href="demos/shm-pendulum/">The astonishingly useful physics of <span class="key">springs</span></a></h3>
+          <p class="why">The single equation behind springs, strings, sound, heat, pendulums, and trapped electrons.</p>
           <ul class="covers">
-            <li>Displacement–time graphs</li>
-            <li>Origin of the sine wave</li>
-            <li>Phasors</li>
+            <li>Springs</li>
             <li>Hooke's law</li>
+            <li>Sine waves</li>
+            <li>Phasors</li>
+            <li>Stable equilibria</li>
           </ul>
         </div>
       </li>
@@ -273,13 +303,12 @@
       <!-- 2. Circuits -->
       <li class="card">
         <div class="thumb">
-          <img src="demos/img/thumb-circuits.png" alt="A circuit drawn in 3D with height standing for voltage, charge flowing round the loop" loading="lazy" decoding="async">
+          <img src="demos/img/thumb-circuits.png?v=3" alt="A circuit drawn in 3D with height standing for voltage, charge flowing round the loop" loading="lazy" decoding="async">
         </div>
         <div class="card-body">
           <span class="subject">Physics</span>
-          <h3><a href="demos/circuits/">Circuits</a></h3>
-          <p class="why">Motors, radios, and computers all sit downstream of what a battery, a wire, and a resistor do in a single loop.</p>
-          <p class="covers-label">This lesson covers:</p>
+          <h3><a href="demos/circuits/"><span class="key">Circuits</span> and the miracle of electricity</a></h3>
+          <p class="why">Motors, radios and computers are all downstream of one battery, one wire and one resistor.</p>
           <ul class="covers">
             <li>Current, and what actually moves</li>
             <li>Voltage as height</li>
@@ -292,13 +321,12 @@
       <!-- 3. Evolution -->
       <li class="card">
         <div class="thumb">
-          <img src="demos/img/thumb-evolution.png" alt="A colony of pale bugs on dark peat from the natural selection demo" loading="lazy" decoding="async">
+          <img src="demos/img/thumb-evolution.png?v=3" alt="A colony of pale bugs on dark peat from the natural selection demo" loading="lazy" decoding="async">
         </div>
         <div class="card-body">
           <span class="subject">Biology</span>
-          <h3><a href="demos/evolution/">Natural selection</a></h3>
-          <p class="why">Dennett called it the single best idea anyone has ever had: an account of how blind matter produced things that look designed.</p>
-          <p class="covers-label">This lesson covers:</p>
+          <h3><a href="demos/evolution/"><span class="key">Natural selection</span>: the single best idea anyone has ever had</a></h3>
+          <p class="why">How blind matter, with no plan and no designer, produced things that look designed.</p>
           <ul class="covers">
             <li>Selection by a predator</li>
             <li>Change in populations, not individuals</li>
@@ -311,13 +339,12 @@
       <!-- 4. pH -->
       <li class="card">
         <div class="thumb">
-          <img src="demos/img/thumb-ph.png" alt="A test tube of pink alkaline solution beside a pH colour scale" loading="lazy" decoding="async">
+          <img src="demos/img/thumb-ph.png?v=3" alt="A test tube of pink alkaline solution beside a pH colour scale" loading="lazy" decoding="async">
         </div>
         <div class="card-body">
           <span class="subject">Chemistry</span>
-          <h3><a href="demos/ph-indicators/">Acids and bases</a></h3>
-          <p class="why">Alchemists spent centuries hunting for a transformation they could watch happen. Acids and bases gave them one: a liquid that changes colour the moment the balance tips.</p>
-          <p class="covers-label">This lesson covers:</p>
+          <h3><a href="demos/ph-indicators/"><span class="key">Acids, bases</span>, and alchemy</a></h3>
+          <p class="why">The transformation the alchemists were hunting for: a liquid that changes colour the moment the balance tips.</p>
           <ul class="covers">
             <li>H⁺ / OH⁻ balance</li>
             <li>pH as a log scale</li>
@@ -330,13 +357,12 @@
       <!-- 5. Electric field -->
       <li class="card">
         <div class="thumb">
-          <img src="demos/img/thumb-field.png" alt="Electric field lines running from a positive charge to a negative charge" loading="lazy" decoding="async">
+          <img src="demos/img/thumb-field.png?v=3" alt="Electric field lines running from a positive charge to a negative charge" loading="lazy" decoding="async">
         </div>
         <div class="card-body">
           <span class="subject">Physics</span>
-          <h3><a href="demos/electric-field/">Electric fields</a></h3>
-          <p class="why">Field lines are not a drawing convention. They carry every radio signal in the room, and they are why your hand stops at the table instead of passing through it.</p>
-          <p class="covers-label">This lesson covers:</p>
+          <h3><a href="demos/electric-field/"><span class="key">Electric fields</span> and the law of attraction</a></h3>
+          <p class="why">Why your hand stops at the table instead of passing straight through it.</p>
           <ul class="covers">
             <li>Force on a test charge</li>
             <li>Field lines: direction and density</li>
@@ -354,10 +380,405 @@
 
 <footer>
   <div class="wrap">
-    <p>Hamish Huggard — interactive teaching.</p>
-    <p>Best viewed on a reasonably wide screen; every demo also runs on a phone.</p>
+    <p>Best viewed on desktop.</p>
   </div>
 </footer>
 
+<script>
+/* Hero strip: five miniatures of the five demos, running live.
+   One canvas, one rAF loop, cells laid out left to right. */
+(function () {
+  var cv = document.getElementById('strip');
+  if (!cv || !cv.getContext) return;
+  var ctx = cv.getContext('2d');
+  var still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  var C = {};
+  function readColours() {
+    var cs = getComputedStyle(document.documentElement);
+    function v(n, f) { return (cs.getPropertyValue(n) || '').trim() || f; }
+    C.ink    = v('--ink', '#1e293b');
+    C.soft   = v('--ink-soft', '#475569');
+    C.mute   = v('--ink-mute', '#64748b');
+    C.line   = v('--line', '#e2e8f0');
+    C.line2  = v('--line-2', '#cbd5e1');
+    C.accent = v('--accent', '#6F2DA8');
+    C.paper  = v('--paper', '#ffffff');
+  }
+  readColours();
+  if (window.matchMedia) {
+    var mq = window.matchMedia('(prefers-color-scheme: dark)');
+    (mq.addEventListener ? mq.addEventListener.bind(mq, 'change') : mq.addListener.bind(mq))(readColours);
+  }
+
+  var W = 0, H = 0, widths = [], starts = [], track = 0;
+  var SPEED = 26; // px per second the carousel drifts left
+
+  function layout() {
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var r = cv.getBoundingClientRect();
+    W = Math.max(1, Math.round(r.width));
+    H = Math.max(1, Math.round(r.height));
+    cv.width = W * dpr; cv.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Each figure takes the width it needs, separated by a constant gap, and
+    // the whole track scrolls past.
+    widths = []; starts = []; track = 0;
+    for (var i = 0; i < painters.length; i++) {
+      widths.push(sizes[i]);
+      starts.push(track);
+      track += sizes[i] + GAP;
+    }
+    // the track must out-run the viewport, or a wrap would show a seam
+    var need = W + 400;
+    if (track < need) {
+      var reps = Math.ceil(need / track);
+      var base = painters.length;
+      for (var r2 = 1; r2 < reps; r2++) {
+        for (var j = 0; j < base; j++) {
+          widths.push(sizes[j]);
+          starts.push(track);
+          track += sizes[j] + GAP;
+        }
+      }
+    }
+  }
+
+  /* ---------- helpers ---------- */
+  function frame(c, pad) {
+    pad = pad || 12;
+    return { x: c.x + pad, y: c.y + pad, w: c.w - pad * 2, h: c.h - pad * 2 };
+  }
+  function clipCell(c, draw) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(c.x, c.y, c.w, c.h);
+    ctx.clip();
+    draw();
+    ctx.restore();
+  }
+  // accepts #rgb, #rrggbb and rgb()/rgba() — mixed results feed back in as rgb()
+  function parse(s) {
+    s = String(s).trim();
+    if (s.charAt(0) === '#') {
+      var h = s.slice(1);
+      if (h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+      return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16)];
+    }
+    var m = s.match(/-?\d+(\.\d+)?/g);
+    return m ? [+m[0], +m[1], +m[2]] : [0, 0, 0];
+  }
+  function mix(a, b, t) {
+    var A = parse(a), B = parse(b);
+    return 'rgb(' + A.map(function (v, i) { return Math.round(v + (B[i] - v) * t); }).join(',') + ')';
+  }
+
+  function arrowHead(x, y, ang, col) {
+    ctx.fillStyle = col;
+    ctx.save();
+    ctx.translate(x, y); ctx.rotate(ang);
+    ctx.beginPath();
+    ctx.moveTo(0, 0); ctx.lineTo(-7, 3.6); ctx.lineTo(-7, -3.6);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  var OMEGA = 2.0;
+
+  /* ---------- 1. mass on a spring ---------- */
+  function drawSpring(c, t) {
+    var f = frame(c);
+    var mid = f.y + f.h * 0.5;
+    var amp = f.h * 0.28;
+    var y = mid - Math.sin(OMEGA * t) * amp;
+    var anchorX = c.x + c.w / 2;
+
+    // ceiling the spring hangs from
+    ctx.strokeStyle = C.line2; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(anchorX - 13, f.y); ctx.lineTo(anchorX + 13, f.y); ctx.stroke();
+
+    // coil
+    ctx.strokeStyle = C.line2; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(anchorX, f.y);
+    var coils = 7, span = y - f.y;
+    for (var i = 0; i <= coils * 8; i++) {
+      var p = i / (coils * 8);
+      ctx.lineTo(anchorX + Math.sin(p * coils * Math.PI * 2) * 7, f.y + span * p);
+    }
+    ctx.stroke();
+
+    // mass
+    ctx.fillStyle = C.accent;
+    ctx.beginPath(); ctx.arc(anchorX, y, 7, 0, Math.PI * 2); ctx.fill();
+  }
+
+  /* ---------- 2. the sine curve itself ---------- */
+  function drawSine(c, t) {
+    var f = frame(c);
+    var mid = f.y + f.h * 0.5;
+    var amp = f.h * 0.30;
+    var ox = f.x + 10;                         // origin
+    var right = f.x + f.w;                     // tip of the time axis
+    var axTop = mid - amp - 16, axBot = mid + amp + 12;
+    var L = right - ox - 10;                   // exactly one wavelength
+    var k = (Math.PI * 2) / L;
+
+    ctx.strokeStyle = C.line2; ctx.lineWidth = 1.25;
+    ctx.beginPath(); ctx.moveTo(ox, axBot); ctx.lineTo(ox, axTop + 7); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(ox, mid); ctx.lineTo(right - 7, mid); ctx.stroke();
+    arrowHead(ox, axTop, -Math.PI / 2, C.line2);
+    arrowHead(right, mid, 0, C.line2);
+
+    // tick marks at the quarter points of the wavelength
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    for (var q = 1; q <= 4; q++) {
+      var tx = ox + (L * q) / 4;
+      ctx.beginPath(); ctx.moveTo(tx, mid - 3); ctx.lineTo(tx, mid + 3); ctx.stroke();
+    }
+
+    ctx.strokeStyle = C.accent; ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (var px = 0; px <= L; px += 2) {
+      var vy = mid - Math.sin(OMEGA * t - k * px) * amp;
+      if (px === 0) ctx.moveTo(ox + px, vy); else ctx.lineTo(ox + px, vy);
+    }
+    ctx.stroke();
+
+    // a marker riding the curve
+    ctx.fillStyle = C.accent;
+    ctx.beginPath();
+    ctx.arc(ox, mid - Math.sin(OMEGA * t) * amp, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  /* ---------- 2. circuit: charge round a loop ---------- */
+  function drawCircuit(c, t) {
+    var f = frame(c, 16);
+    var w = Math.min(f.w, f.h * 1.7), h = Math.min(f.h, w * 0.62);
+    var x = c.x + (c.w - w) / 2, y = c.y + (c.h - h) / 2;
+
+    ctx.strokeStyle = C.line2; ctx.lineWidth = 2;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, 10); else ctx.rect(x, y, w, h);
+    ctx.stroke();
+
+    // battery on the left rail
+    var by = y + h / 2;
+    ctx.strokeStyle = C.ink; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x - 4, by - 9); ctx.lineTo(x + 4, by - 9); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x - 7, by + 3); ctx.lineTo(x + 7, by + 3); ctx.stroke();
+
+    // resistor on the right rail
+    ctx.fillStyle = C.paper; ctx.strokeStyle = C.accent; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.rect(x + w - 5, by - 12, 10, 24); ctx.fill(); ctx.stroke();
+
+    // charge carriers, evenly spaced round the perimeter
+    var per = 2 * (w + h);
+    function at(d) {
+      d = ((d % per) + per) % per;
+      if (d < w) return [x + d, y];
+      d -= w;
+      if (d < h) return [x + w, y + d];
+      d -= h;
+      if (d < w) return [x + w - d, y + h];
+      return [x, y + h - (d - w)];
+    }
+    ctx.fillStyle = C.accent;
+    var n = 14;
+    for (var i = 0; i < n; i++) {
+      var p = at(t * 46 + (per * i) / n);
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath(); ctx.arc(p[0], p[1], 3, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* ---------- 3. pH and indicators ---------- */
+  function drawPH(c, t) {
+    var f = frame(c, 14);
+    var tubeW = Math.min(34, f.w * 0.75);
+    var x = c.x + (c.w - tubeW) / 2;
+    var top = f.y + 6, bot = f.y + f.h - 4;
+
+    // shades of the one accent rather than a full indicator spectrum, so the
+    // tube belongs to the same palette as the rest of the strip
+    // every stop stays fully saturated — no stop mixes far enough toward the
+    // paper to read as "empty tube"
+    var ramp = [
+      mix(C.accent, '#c9a6ee', 0.55),  // light purple
+      C.accent,
+      mix(C.accent, '#2d1250', 0.45),  // deep purple
+      '#9c2f6e'                        // red-purple
+    ];
+    var phase = (Math.sin(t * 0.55) + 1) / 2;
+    var pos = phase * (ramp.length - 1);
+    var lo = Math.min(ramp.length - 2, Math.floor(pos));
+    var col = mix(ramp[lo], ramp[lo + 1], pos - lo);
+
+    var liqTop = top + (bot - top) * 0.34;
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, liqTop, tubeW, bot - liqTop, [0, 0, tubeW / 2, tubeW / 2]);
+    else ctx.rect(x, liqTop, tubeW, bot - liqTop);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    ctx.strokeStyle = C.line2; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, top, tubeW, bot - top, [3, 3, tubeW / 2, tubeW / 2]);
+    else ctx.rect(x, top, tubeW, bot - top);
+    ctx.stroke();
+
+  }
+
+  /* ---------- 5. water molecules ----------
+     Two of them, labelled, jiggling about a fixed anchor rather than roaming. */
+  var MOLS = [
+    { x: 0.28, y: 0.30, a: -0.5, ph: 0.0 },
+    { x: 0.72, y: 0.70, a: 2.4,  ph: 1.9 }
+  ];
+
+  function drawWater(c, t) {
+    var f = frame(c, 10);
+    var oR = 17, hR = 11, bond = 29, half = 52.25 * Math.PI / 180; // ~104.5° apart
+
+    for (var i = 0; i < MOLS.length; i++) {
+      var m = MOLS[i];
+      // a small wander around the anchor, plus a slow rock
+      var x = f.x + m.x * f.w + Math.sin(t * 0.8 + m.ph) * 5;
+      var y = f.y + m.y * f.h + Math.sin(t * 0.6 + m.ph * 1.7) * 4;
+      var ang = m.a + Math.sin(t * 0.45 + m.ph) * 0.30;
+
+      // bonds are hairlines in the same weight as the spring, pendulum rod and
+      // circuit rails; the oxygen is a solid accent blob like the mass and bob
+      var s, ax, ay;
+      ctx.strokeStyle = C.line2; ctx.lineWidth = 1.5;
+      for (s = -1; s <= 1; s += 2) {
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + Math.cos(ang + s * half) * bond, y + Math.sin(ang + s * half) * bond);
+        ctx.stroke();
+      }
+
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = '600 13px system-ui, sans-serif';
+
+      for (s = -1; s <= 1; s += 2) {
+        ax = x + Math.cos(ang + s * half) * bond;
+        ay = y + Math.sin(ang + s * half) * bond;
+        ctx.fillStyle = C.paper;
+        ctx.strokeStyle = C.line2; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(ax, ay, hR, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = C.mute;
+        ctx.fillText('H', ax, ay + 0.5);
+      }
+
+      ctx.fillStyle = C.accent;
+      ctx.beginPath(); ctx.arc(x, y, oR, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = C.paper;
+      ctx.font = '600 17px system-ui, sans-serif';
+      ctx.fillText('O', x, y + 0.5);
+    }
+  }
+
+  /* ---------- pendulum ---------- */
+  function drawPendulum(c, t) {
+    var f = frame(c, 12);
+    var px = c.x + c.w / 2, py = f.y + 4;
+    var len = f.h - 24;
+    var swing = 0.5 * Math.sin(t * 1.7); // radians from vertical
+    var bx = px + Math.sin(swing) * len, by = py + Math.cos(swing) * len;
+
+    // the arc the bob travels
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(px, py, len, Math.PI / 2 - 0.5, Math.PI / 2 + 0.5);
+    ctx.stroke();
+
+    // pivot
+    ctx.strokeStyle = C.line2; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(px - 13, py); ctx.lineTo(px + 13, py); ctx.stroke();
+
+    ctx.strokeStyle = C.line2; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(bx, by); ctx.stroke();
+
+    ctx.fillStyle = C.accent;
+    ctx.beginPath(); ctx.arc(bx, by, 8, 0, Math.PI * 2); ctx.fill();
+  }
+
+  /* ---------- Rutherford atom ---------- */
+  function drawAtom(c, t) {
+    var f = frame(c, 8);
+    var x = c.x + c.w / 2, y = f.y + f.h / 2;
+    var R = Math.min(f.w / 2, f.h / 2) - 4;
+    var ry = R * 0.34;
+    var orbits = [
+      { tilt: 0,               sp:  1.5, ph: 0.0 },
+      { tilt: Math.PI / 3,     sp: -1.2, ph: 2.1 },
+      { tilt: (2 * Math.PI) / 3, sp: 1.8, ph: 4.0 }
+    ];
+
+    for (var i = 0; i < orbits.length; i++) {
+      var o = orbits[i];
+      ctx.strokeStyle = C.line2; ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.ellipse(x, y, R, ry, o.tilt, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // electron at the ellipse's parameter angle, rotated into the orbit's tilt
+      var a = t * o.sp + o.ph;
+      var ex = Math.cos(a) * R, ey = Math.sin(a) * ry;
+      var ca = Math.cos(o.tilt), sa = Math.sin(o.tilt);
+      ctx.fillStyle = C.accent;
+      ctx.beginPath();
+      ctx.arc(x + ex * ca - ey * sa, y + ex * sa + ey * ca, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = C.accent;
+    ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // interleaved so the three oscillating things (spring, sine, pendulum) are
+  // spread across the strip rather than bunched at one end
+  var painters = [drawSpring, drawAtom, drawCircuit, drawSine, drawPH, drawPendulum, drawWater];
+  // How much room each figure actually needs — not a share of the width. The
+  // spacing between figures is then one constant gap, so it reads as even.
+  var sizes = [76, 168, 224, 312, 70, 124, 208];
+  var GAP = 66;
+
+  var last = 0;
+  function render(now) {
+    var t = now / 1000;
+    var dt = last ? Math.min(0.05, t - last) : 0.016;
+    last = t;
+
+    ctx.clearRect(0, 0, W, H);
+    var off = ((t * SPEED) % track + track) % track;
+    for (var i = 0; i < widths.length; i++) {
+      // each cell is drawn at its scrolled position and again one track along,
+      // so the item leaving the left edge is already re-entering on the right
+      for (var rep = 0; rep < 2; rep++) {
+        var x = starts[i] - off + rep * track;
+        if (x > W || x + widths[i] < 0) continue;
+        var cell = { x: x, w: widths[i], y: 0, h: H };
+        (function (cl, fn) { clipCell(cl, function () { fn(cl, t, dt); }); })(cell, painters[i % painters.length]);
+      }
+    }
+    if (!still) requestAnimationFrame(render);
+  }
+
+  layout();
+  var rz;
+  window.addEventListener('resize', function () {
+    clearTimeout(rz);
+    rz = setTimeout(function () { layout(); if (still) render(performance.now()); }, 120);
+  });
+  requestAnimationFrame(render);
+})();
+</script>
 </body>
 </html>
